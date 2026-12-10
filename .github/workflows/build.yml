@@ -47,7 +47,8 @@ jobs:
     name: build ${{ matrix.board.artifact-suffix }}
     # compile-sketches@v1 pins Python 3.12.4, unavailable on Ubuntu 26.04.
     runs-on: ubuntu-24.04
-    permissions: {}
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
