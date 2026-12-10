@@ -1,0 +1,414 @@
+#include <Arduino.h>
+#include "Decoders.h"
+#include "Common.h"
+#include "Menu.h"
+#include "Utils.h"
+#include "AudioCapture.h"
+#include "RxWeb.h"
+#include "Wspr.h"
+#include "src/ft8/monitor.h"
+#include "src/ft8/decode.h"
+#include "src/ft8/message.h"
+
+#include <mutex>
+#include <deque>
+#include <atomic>
+#include <sys/time.h>
+#include <esp_timer.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+// Each mode works on whole UTC time slots. A low-priority task copies the
+// slot's audio out of the capture ring as it arrives, then decodes it after
+// the slot ends while the next slot keeps accumulating in the ring.
+
+static std::atomic<int> requestedMode{DEC_OFF};
+static int activeMode = DEC_OFF;             // main loop view
+static TaskHandle_t decodeTask = nullptr;
+static std::atomic<uint32_t> captureFrom{0}; // first sample captured for the decoder
+
+static std::mutex outMutex;
+static std::deque<String> outbox;            // messages waiting for broadcast
+static std::deque<String> history;           // recent decodes for page reloads
+static constexpr size_t HISTORY_MAX = 80;
+
+static volatile bool busy = false;
+static volatile int lastCount = -1;
+static volatile int64_t lastSlotEpoch = 0;
+static volatile int slotProgress = 0;        // 0..100 of the current slot
+static char statusBuf[200];
+
+static const char *modeName(int m)
+{
+  switch(m)
+  {
+    case DEC_FT8: return "FT8";
+    case DEC_FT4: return "FT4";
+    case DEC_WSPR: return "WSPR";
+    default: return "OFF";
+  }
+}
+
+static int64_t slotPeriodUs(int m)
+{
+  switch(m)
+  {
+    case DEC_FT8: return 15000000;
+    case DEC_FT4: return 7500000;
+    case DEC_WSPR: return 120000000;
+    default: return 0;
+  }
+}
+
+// Seconds of audio each mode needs from the start of its slot
+static uint32_t slotSamples(int m)
+{
+  switch(m)
+  {
+    case DEC_FT8: return 15 * AUDIO_RATE - AUDIO_RATE / 5;
+    case DEC_FT4: return AUDIO_RATE * 15 / 2 - AUDIO_RATE / 5;
+    case DEC_WSPR: return 116 * AUDIO_RATE;
+    default: return 0;
+  }
+}
+
+static void publish(const String &json, bool keep)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(outbox.size() < 120) outbox.push_back(json);
+  if(keep)
+  {
+    history.push_back(json);
+    while(history.size() > HISTORY_MAX) history.pop_front();
+  }
+}
+
+static void jsonEscape(String &out, const char *s)
+{
+  for(; *s; s++)
+  {
+    if(*s == '"' || *s == '\\') out += '\\';
+    if((uint8_t)*s >= 0x20) out += *s;
+  }
+}
+
+//
+// FT8/FT4 callsign hash table (from the ft8_lib demo, MIT license)
+//
+#define CALLSIGN_HASHTABLE_SIZE 256
+static struct { char callsign[12]; uint32_t hash; } callsignTable[CALLSIGN_HASHTABLE_SIZE];
+
+static void hashtableCleanup(uint8_t maxAge)
+{
+  for(int i = 0; i < CALLSIGN_HASHTABLE_SIZE; i++)
+  {
+    if(!callsignTable[i].callsign[0]) continue;
+    uint8_t age = (uint8_t)(callsignTable[i].hash >> 24);
+    if(age > maxAge) { callsignTable[i].callsign[0] = 0; callsignTable[i].hash = 0; }
+    else callsignTable[i].hash = (((uint32_t)age + 1u) << 24) | (callsignTable[i].hash & 0x3FFFFFu);
+  }
+}
+
+static void hashtableAdd(const char *callsign, uint32_t hash)
+{
+  uint16_t hash10 = (hash >> 12) & 0x3FFu;
+  int idx = (hash10 * 23) % CALLSIGN_HASHTABLE_SIZE;
+  for(int n = 0; n < CALLSIGN_HASHTABLE_SIZE && callsignTable[idx].callsign[0]; n++)
+  {
+    if((callsignTable[idx].hash & 0x3FFFFFu) == hash && !strcmp(callsignTable[idx].callsign, callsign))
+    {
+      callsignTable[idx].hash &= 0x3FFFFFu;
+      return;
+    }
+    idx = (idx + 1) % CALLSIGN_HASHTABLE_SIZE;
+  }
+  strncpy(callsignTable[idx].callsign, callsign, 11);
+  callsignTable[idx].callsign[11] = 0;
+  callsignTable[idx].hash = hash;
+}
+
+static bool hashtableLookup(ftx_callsign_hash_type_t type, uint32_t hash, char *callsign)
+{
+  uint8_t shift = type == FTX_CALLSIGN_HASH_10_BITS ? 12 : (type == FTX_CALLSIGN_HASH_12_BITS ? 10 : 0);
+  uint16_t hash10 = (hash >> (12 - shift)) & 0x3FFu;
+  int idx = (hash10 * 23) % CALLSIGN_HASHTABLE_SIZE;
+  for(int n = 0; n < CALLSIGN_HASHTABLE_SIZE && callsignTable[idx].callsign[0]; n++)
+  {
+    if(((callsignTable[idx].hash & 0x3FFFFFu) >> shift) == hash)
+    {
+      strcpy(callsign, callsignTable[idx].callsign);
+      return true;
+    }
+    idx = (idx + 1) % CALLSIGN_HASHTABLE_SIZE;
+  }
+  callsign[0] = 0;
+  return false;
+}
+
+static ftx_callsign_hash_interface_t hashIf = { hashtableLookup, hashtableAdd };
+
+static String slotTimeText(int64_t slotEpochUs)
+{
+  time_t t = slotEpochUs / 1000000;
+  struct tm tm;
+  gmtime_r(&t, &tm);
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02d%02d%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+  return buf;
+}
+
+static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
+{
+  monitor_t mon;
+  monitor_config_t cfg = {};
+  cfg.f_min = 200;
+  cfg.f_max = 3000;
+  cfg.sample_rate = AUDIO_RATE;
+  cfg.time_osr = 2;
+  cfg.freq_osr = 2;
+  cfg.protocol = m == DEC_FT4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8;
+  monitor_init(&mon, &cfg);
+  if(!mon.wf.mag) { monitor_free(&mon); return -1; }
+
+  float *frame = (float *)malloc(mon.block_size * sizeof(float));
+  if(!frame) { monitor_free(&mon); return -1; }
+  for(uint32_t pos = 0; pos + mon.block_size <= n; pos += mon.block_size)
+  {
+    for(int i = 0; i < mon.block_size; i++) frame[i] = audio[pos + i] / 32768.0f;
+    monitor_process(&mon, frame);
+  }
+  free(frame);
+
+  static constexpr int MAX_CANDIDATES = 140, MAX_DECODED = 50;
+  ftx_candidate_t *candidates = (ftx_candidate_t *)malloc(sizeof(ftx_candidate_t) * MAX_CANDIDATES);
+  ftx_message_t *decoded = (ftx_message_t *)malloc(sizeof(ftx_message_t) * MAX_DECODED);
+  if(!candidates || !decoded) { free(candidates); free(decoded); monitor_free(&mon); return -1; }
+
+  int numCand = ftx_find_candidates(&mon.wf, MAX_CANDIDATES, candidates, 10);
+  int numDecoded = 0;
+  String ts = slotTimeText(slotEpochUs);
+
+  for(int c = 0; c < numCand && numDecoded < MAX_DECODED; c++)
+  {
+    const ftx_candidate_t *cand = &candidates[c];
+    ftx_message_t message;
+    ftx_decode_status_t status;
+    if(!ftx_decode_candidate(&mon.wf, cand, 25, &message, &status)) continue;
+
+    bool dup = false;
+    for(int i = 0; i < numDecoded; i++)
+      if(decoded[i].hash == message.hash && !memcmp(decoded[i].payload, message.payload, sizeof(message.payload)))
+      { dup = true; break; }
+    if(dup) continue;
+    decoded[numDecoded++] = message;
+
+    char text[FTX_MAX_MESSAGE_LENGTH];
+    ftx_message_offsets_t offsets;
+    if(ftx_message_decode(&message, &hashIf, text, &offsets) != FTX_MESSAGE_RC_OK) continue;
+
+    float df = (mon.min_bin + cand->freq_offset + (float)cand->freq_sub / mon.wf.freq_osr) / mon.symbol_period;
+    float dt = (cand->time_offset + (float)cand->time_sub / mon.wf.time_osr) * mon.symbol_period;
+    float snr = cand->score * 0.5f - 24.0f;   // rough, ft8_lib has no real SNR estimate
+
+    String j = "{\"t\":\"dec\",\"p\":\"";
+    j += modeName(m);
+    j += "\",\"ts\":\""; j += ts;
+    j += "\",\"snr\":"; j += String((int)lrintf(snr));
+    j += ",\"dt\":"; j += String(dt - (m == DEC_FT4 ? 0.5f : 0.5f), 1);
+    j += ",\"df\":"; j += String((int)lrintf(df));
+    j += ",\"f\":"; j += String((unsigned long)(dialHz + (uint32_t)lrintf(df)));
+    j += ",\"msg\":\""; jsonEscape(j, text);
+    j += "\"}";
+    publish(j, true);
+  }
+  hashtableCleanup(10);
+  free(candidates);
+  free(decoded);
+  monitor_free(&mon);
+  return numDecoded;
+}
+
+static int decodeWsprSlot(const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
+{
+  static WsprSpot spots[32];
+  int found = wsprDecode(audio, n, AUDIO_RATE, spots, 32);
+  if(found < 0) return found;
+  String ts = slotTimeText(slotEpochUs);
+  for(int i = 0; i < found; i++)
+  {
+    const WsprSpot &s = spots[i];
+    String j = "{\"t\":\"dec\",\"p\":\"WSPR\",\"ts\":\"";
+    j += ts;
+    j += "\",\"snr\":"; j += String((int)lrintf(s.snr));
+    j += ",\"dt\":"; j += String(s.dt, 1);
+    j += ",\"df\":"; j += String((int)lrintf(s.freq));
+    j += ",\"drift\":"; j += s.drift;
+    j += ",\"f\":"; j += String((unsigned long)(dialHz + (uint32_t)lrintf(s.freq)));
+    j += ",\"msg\":\""; jsonEscape(j, s.message);
+    j += "\"}";
+    publish(j, true);
+  }
+  return found;
+}
+
+static int64_t epochNowUs(int64_t *monoUs)
+{
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  if(monoUs) *monoUs = esp_timer_get_time();
+  return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+static void decodeLoop(void *)
+{
+  int16_t *buffer = nullptr;
+  uint32_t bufferSize = 0;
+
+  for(;;)
+  {
+    int m = requestedMode.load();
+    if(m == DEC_OFF || !clockAvailable() || !audioCaptureRunning())
+    {
+      slotProgress = 0;
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+
+    uint32_t need = slotSamples(m);
+    if(bufferSize < need)
+    {
+      free(buffer);
+      buffer = (int16_t *)heap_caps_malloc(need * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      bufferSize = buffer ? need : 0;
+      if(!buffer)
+      {
+        publish("{\"t\":\"err\",\"msg\":\"Not enough PSRAM for the decoder\"}", false);
+        requestedMode = DEC_OFF;
+        continue;
+      }
+    }
+
+    // Pick the earliest slot whose start is still in the ring and was captured
+    int64_t mono;
+    int64_t now = epochNowUs(&mono);
+    int64_t period = slotPeriodUs(m);
+    int64_t slot = now / period * period;
+    int64_t offset = now - mono;           // epoch = mono + offset
+    uint32_t first = audioSampleAt(slot - offset);
+    if((int32_t)(first - captureFrom.load()) < 0 || slot <= lastSlotEpoch)
+    {
+      slot += period;
+      first = audioSampleAt(slot - offset);
+    }
+
+    // Copy the slot as it is captured
+    uint32_t pos = first, copied = 0;
+    uint32_t dialHz = currentFrequency;
+    uint8_t dialMode = currentMode;
+    bool spoiled = false;
+    while(copied < need)
+    {
+      if(requestedMode.load() != m || !audioCaptureRunning()) { spoiled = true; break; }
+      if(currentFrequency != dialHz || currentMode != dialMode)
+      {
+        // Retuned during the slot: skip it and start with the next one
+        spoiled = true;
+        break;
+      }
+      int32_t ahead = (int32_t)(pos - audioWritePos());
+      if(ahead >= 0)
+      {
+        slotProgress = 0;
+        vTaskDelay(pdMS_TO_TICKS(ahead / (AUDIO_RATE / 1000) + 50));
+        continue;
+      }
+      uint32_t lost = 0;
+      size_t got = audioRead(pos, buffer + copied, need - copied, &lost);
+      if(lost) { spoiled = true; break; }
+      copied += got;
+      slotProgress = copied * 100 / need;
+      if(copied < need) vTaskDelay(pdMS_TO_TICKS(200));
+    }
+
+    lastSlotEpoch = slot;
+    if(spoiled) continue;
+
+    busy = true;
+    int n = (m == DEC_WSPR) ? decodeWsprSlot(buffer, need, slot, dialHz)
+                            : decodeFtx(m, buffer, need, slot, dialHz);
+    busy = false;
+    lastCount = n;
+
+    String done = "{\"t\":\"slot\",\"p\":\"";
+    done += modeName(m);
+    done += "\",\"ts\":\""; done += slotTimeText(slot);
+    done += "\",\"n\":"; done += n;
+    done += '}';
+    publish(done, false);
+  }
+}
+
+void decoderSetMode(const char *name)
+{
+  int m = DEC_OFF;
+  if(!strcasecmp(name, "ft8")) m = DEC_FT8;
+  else if(!strcasecmp(name, "ft4")) m = DEC_FT4;
+  else if(!strcasecmp(name, "wspr")) m = DEC_WSPR;
+
+  if(m != DEC_OFF && activeMode == DEC_OFF)
+  {
+    if(!audioCaptureAcquire())
+    {
+      publish("{\"t\":\"err\",\"msg\":\"GPIO11 audio input not available\"}", false);
+      return;
+    }
+    captureFrom = audioWritePos();
+  }
+  else if(m == DEC_OFF && activeMode != DEC_OFF)
+    audioCaptureRelease();
+
+  if(m != activeMode) { lastCount = -1; lastSlotEpoch = 0; }
+  activeMode = m;
+  requestedMode = m;
+
+  if(m != DEC_OFF && !decodeTask)
+    xTaskCreatePinnedToCore(decodeLoop, "decoder", 16384, nullptr, 1, &decodeTask, 0);
+}
+
+int decoderMode() { return activeMode; }
+
+bool decoderTick()
+{
+  std::deque<String> out;
+  {
+    std::lock_guard<std::mutex> lock(outMutex);
+    out.swap(outbox);
+  }
+  for(auto &s : out) rxWebBroadcast(s.c_str());
+  return false;
+}
+
+const char *decoderStatusJson()
+{
+  snprintf(statusBuf, sizeof(statusBuf),
+           "{\"mode\":\"%s\",\"busy\":%s,\"prog\":%d,\"last\":%d,\"clk\":%s}",
+           modeName(activeMode), busy ? "true" : "false", slotProgress, lastCount,
+           clockAvailable() ? "true" : "false");
+  return statusBuf;
+}
+
+String decoderHistoryJson()
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  String s = "[";
+  bool firstItem = true;
+  for(auto &h : history)
+  {
+    if(!firstItem) s += ',';
+    s += h;
+    firstItem = false;
+  }
+  s += ']';
+  return s;
+}
