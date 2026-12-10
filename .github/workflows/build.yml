@@ -102,6 +102,11 @@ jobs:
         run: |
           echo "slug=$(git describe --tags --match 'v?.??' --always --dirty || echo v0.00)" >> "$GITHUB_OUTPUT"
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h /
+
       - name: Compile firmware
         uses: arduino/compile-sketches@v1
         with:
@@ -113,6 +118,10 @@ jobs:
           # Disabled to prevent building artifact for a previous commit
           enable-deltas-report: false
           enable-warnings-report: true
+
+      - name: Show disk usage
+        if: always()
+        run: df -h / && du -sh ~/.arduino15 ats-mini/build 2>/dev/null || true
 
       - name: Save sketches report artifact
         uses: actions/upload-artifact@v7
