@@ -34,6 +34,8 @@ static constexpr uint16_t G_HDRROW  = GC( 70,  96, 120);
 static constexpr uint16_t G_RED     = GC(255,  80,  70);
 static constexpr uint16_t G_SMEMPTY = GC( 40,  70, 120);
 
+static const char *modeName(int m);
+
 static int wrapIdx(int v, int enc, int lo, int hi)
 {
   int n = hi - lo + 1;
@@ -247,9 +249,21 @@ static void drawBandRange(int y)
 static void drawLatestDecode(int y)
 {
   DecodeRow r;
-  if(decoderMode() == DEC_OFF || decoderRows(&r, 1) < 1) return;
   char line[64];
-  snprintf(line, sizeof(line), "%s %+d %s", r.mode == DEC_WSPR ? "WSPR" : r.mode == DEC_FT4 ? "FT4" : "FT8", r.snr, r.msg);
+  int dm = decoderMode();
+  if(dm == DEC_OFF) return;
+  if(decoderIsText(dm))
+  {
+    char t[48];
+    size_t n = decoderText(t, sizeof(t));
+    for(size_t i = 0; i < n; i++) if(t[i] == '\n') t[i] = ' ';
+    snprintf(line, sizeof(line), "%s %s", modeName(dm), t);
+  }
+  else
+  {
+    if(decoderRows(&r, 1) < 1) return;
+    snprintf(line, sizeof(line), "%s %+d %s", r.mode == DEC_WSPR ? "WSPR" : r.mode == DEC_FT4 ? "FT4" : "FT8", r.snr, r.msg);
+  }
   spr.fillRect(0, y, 320, 11, G_TABLE);
   text(line, 3, y + 2, G_YELLOW, FONT_DEFAULT);
 }
@@ -340,7 +354,13 @@ static int pickIdx = 0;          // picker tile, and pending mode in F_MODE
 static int bandSel = 3;          // pending band in F_BAND
 static int scroll = 0;
 
-static const char *const PICK_NAMES[] = { "FT8", "FT4", "WSPR", "OFF" };   // table MODE focus
+// Decoder modes selectable in the table's MODE focus
+static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_OFF };
+static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "OFF" };
+static constexpr int MODE_COUNT = 8;
+static int modeIndex(int m) { for(int i = 0; i < MODE_COUNT; i++) if(MODES[i] == m) return i; return 0; }
+static const char *modeName(int m) { return MODE_NAMES[modeIndex(m)]; }
+static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex" };
 
 // Decoder grid (same order as GOLDENRADIO)
 struct DecTile { const char *name; const char *desc; int mode; };
@@ -350,10 +370,10 @@ static const DecTile DEC_TILES[] =
   { "FT4",    "FT4 - faster, 7.5 s",                  DEC_FT4 },
   { "FT8",    "FT8 - weak signals, 15 s",             DEC_FT8 },
   { "WSPR",   "WSPR - beacons, 2 minutes",            DEC_WSPR },
-  { "JTTY",   "JTTY - not available",                 -1 },
-  { "CW",     "CW - Morse, automatic speed (coming)", -1 },
-  { "RTTY",   "RTTY - teletype (coming)",             -1 },
-  { "NAVTEX", "NAVTEX - notices to mariners (coming)",-1 },
+  { "PSK31",  "PSK31 - narrow-band text",             DEC_PSK31 },
+  { "CW",     "CW - Morse, automatic speed",          DEC_CW },
+  { "RTTY",   "RTTY - teletype, weather broadcasts",  DEC_RTTY },
+  { "NAVTEX", "NAVTEX - notices to mariners, 518 kHz", DEC_NAVTEX },
   { "SSTV",   "SSTV - pictures (phone /rx for now)",  -1 },
   { "WEFAX",  "WEFAX - weather charts (phone /rx)",   -1 },
 };
@@ -376,17 +396,75 @@ static const SetTile SET_TILES[] =
 };
 static int setTile = 0;
 
-static int currentHamBand()
+// Frequency presets per mode: ham bands for FT8/FT4/WSPR/CW/PSK31,
+// stations for RTTY weather and NAVTEX. Dial frequencies, USB.
+struct Preset { const char *label; uint32_t hz; };
+static const Preset CW_P[] = { {"160",1830000},{"80",3560000},{"60",5355000},{"40",7030000},{"30",10116000},
+                               {"20",14060000},{"17",18086000},{"15",21060000},{"12",24906000},{"10",28060000} };
+static const Preset PSK_P[] = { {"160",1838000},{"80",3580000},{"60",5366500},{"40",7040000},{"30",10142000},
+                                {"20",14070000},{"17",18100000},{"15",21070000},{"12",24920000},{"10",28120000} };
+static const Preset RTTY_P[] = { {"DWD 4",4581500},{"DWD 7",7644500},{"DWD 10",10099300},{"80",3590000},
+                                 {"40",7040000},{"20",14080000},{"15",21080000},{"10",28080000} };
+static const Preset NAV_P[] = { {"518",517000},{"490",489000},{"4209",4208500} };
+
+static int presetCount(int mode)
 {
+  switch(mode)
+  {
+    case DEC_CW: return 10;
+    case DEC_PSK31: return 10;
+    case DEC_RTTY: return sizeof(RTTY_P) / sizeof(RTTY_P[0]);
+    case DEC_NAVTEX: return sizeof(NAV_P) / sizeof(NAV_P[0]);
+    default: return HAM_COUNT;
+  }
+}
+
+static Preset presetAt(int mode, int i)
+{
+  switch(mode)
+  {
+    case DEC_CW: return CW_P[i];
+    case DEC_PSK31: return PSK_P[i];
+    case DEC_RTTY: return RTTY_P[i];
+    case DEC_NAVTEX: return NAV_P[i];
+    default:
+    {
+      const HamBand &b = HAM[i];
+      return { b.name, mode == DEC_FT4 ? b.ft4 : mode == DEC_WSPR ? b.wspr : b.ft8 };
+    }
+  }
+}
+
+// Preset matching the current frequency (same band for ham lists, within 3 kHz for stations)
+static int currentPreset(int mode)
+{
+  if(mode == DEC_RTTY || mode == DEC_NAVTEX)
+  {
+    for(int i = 0; i < presetCount(mode); i++)
+    {
+      int32_t d = (int32_t)currentFrequency - (int32_t)presetAt(mode, i).hz;
+      if(abs(d) <= 3000) return i;
+    }
+    if(mode == DEC_NAVTEX) return -1;
+  }
   for(int i = 0; i < HAM_COUNT; i++)
-    if(currentFrequency >= HAM[i].lo && currentFrequency <= HAM[i].hi) return i;
+    if(currentFrequency >= HAM[i].lo && currentFrequency <= HAM[i].hi)
+    {
+      if(mode == DEC_RTTY)
+        for(int k = 0; k < presetCount(mode); k++)
+          if(!strcmp(presetAt(mode, k).label, HAM[i].name)) return k;
+      return mode == DEC_RTTY ? -1 : i;
+    }
   return -1;
 }
 
-static uint32_t presetFor(int band, int mode)
+static void tuneUSB(uint32_t hz)
 {
-  const HamBand &b = HAM[band];
-  return mode == DEC_FT4 ? b.ft4 : mode == DEC_WSPR ? b.wspr : b.ft8;
+  if(!setVfoFrequency(vfoIdx, hz, USB))
+  {
+    setVfoFrequency(vfoIdx, hz, -1);
+    setMode(USB);
+  }
 }
 
 static void splash(const char *title)
@@ -397,15 +475,16 @@ static void splash(const char *title)
   spr.pushSprite(0, 0);
 }
 
-static void startDecoder(int mode, int band)
+static void startDecoder(int mode, int preset)
 {
   char title[24];
-  snprintf(title, sizeof(title), "STARTING %s", PICK_NAMES[mode - 1]);
+  snprintf(title, sizeof(title), "STARTING %s", modeName(mode));
   splash(title);
-  if(band < 0) band = currentHamBand();
-  if(band < 0) band = 3;   // 40 m
-  setVfoFrequency(vfoIdx, presetFor(band, mode), USB);
-  decoderSetMode(mode == DEC_FT8 ? "ft8" : mode == DEC_FT4 ? "ft4" : "wspr");
+  if(preset < 0) preset = currentPreset(mode);
+  if(preset >= 0) tuneUSB(presetAt(mode, preset).hz);
+  else if(decoderIsText(mode) && mode != DEC_NAVTEX && currentMode != FM) setMode(USB);   // keep the dial
+  else tuneUSB(presetAt(mode, mode == DEC_NAVTEX ? 0 : 3).hz);              // 518 kHz / 40 m
+  decoderSetMode(decoderArg[mode]);
   scroll = 0;
   focus = F_LIST;
   currentCmd = CMD_DECODE;
@@ -505,7 +584,7 @@ static void drawPicker()
   const char *names[10]; bool en[10];
   for(int i = 0; i < 10; i++) { names[i] = DEC_TILES[i].name; en[i] = DEC_TILES[i].mode > 0; }
   drawTileGrid(DEC_TILES[decTile].desc, names, en, decTile);
-  if(!clockAvailable() && DEC_TILES[decTile].mode > 0)
+  if(!clockAvailable() && DEC_TILES[decTile].mode > 0 && !decoderIsText(DEC_TILES[decTile].mode))
     text("Clock not set: connect Wi-Fi or open /rx", 160, 140, G_YELLOW, FONT_DEFAULT, TC_DATUM);
   hintBar(DEC_TILES[decTile].name, "SELECT", "BACK");
 }
@@ -567,45 +646,103 @@ static uint16_t messageColor(const char *msg)
   return G_YELLOW;
 }
 
+static void drawDecoderTop(int mode, const char *status)
+{
+  spr.fillRect(0, 0, 320, 16, G_BAR);
+  if(focus == F_MODE)
+  {
+    spr.fillRect(0, 0, 46, 15, G_ORANGE);
+    text(MODE_NAMES[pickIdx], 23, 4, GC(30, 20, 0), FONT_DEFAULT, TC_DATUM);
+  }
+  else text(modeName(mode), 3, 1, G_YELLOW, FONT_SMALL);
+  char f[16], unit[4], buf[48];
+  freqText(f, sizeof(f), unit);
+  snprintf(buf, sizeof(buf), "%s %s", f, bandModeDesc[currentMode]);
+  int x = mode == DEC_NAVTEX || mode == DEC_PSK31 ? 54 : 44;
+  text(buf, x, 1, G_WHITE, FONT_SMALL);
+  text(status, 318 - 62, 4, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  utcText(buf, sizeof(buf), true);
+  text(buf, 318, 1, clockAvailable() ? G_GREEN : G_RED, FONT_SMALL, TR_DATUM);
+
+  // Preset tiles (bands or stations)
+  int n = presetCount(mode), cur = currentPreset(mode);
+  int w = 320 / n;
+  for(int i = 0; i < n; i++)
+  {
+    int tx = i * w, y = 18;
+    bool isCur = i == cur, isSel = focus == F_BAND && i == bandSel;
+    spr.fillRect(tx + 1, y, w - 2, 16, isCur ? G_ORANGE : G_CHIP);
+    spr.drawRect(tx + 1, y, w - 2, 16, isSel ? G_YELLOW : G_EDGE);
+    if(isSel) spr.drawRect(tx + 2, y + 1, w - 4, 14, G_YELLOW);
+    text(presetAt(mode, i).label, tx + w / 2, y + 4, isCur ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
+  }
+}
+
+// Text modes: header, presets, waterfall strip and the received text
+static void drawTextView(int mode)
+{
+  spr.fillSprite(G_TABLE);
+  char info[48];
+  decoderTextInfo(info, sizeof(info));
+  drawDecoderTop(mode, "");
+  specDraw(0, 36, 320, 10, 0, mode == DEC_CW ? 1500 : 3000);
+  spr.fillRect(0, 48, 320, 10, G_HDRROW);
+  text(info[0] ? info : "Listening...", 4, 49, G_WHITE, FONT_DEFAULT);
+
+  // Wrap the text ring into 52-column lines and show the last ones
+  static char txt[2048];
+  size_t n = decoderText(txt, sizeof(txt));
+  static char lines[48][53];
+  int count = 0, col = 0;
+  lines[0][0] = 0;
+  for(size_t i = 0; i < n; i++)
+  {
+    char c = txt[i];
+    if(c == '\n' || col == 52)
+    {
+      count = (count + 1) % 48;
+      col = 0;
+      lines[count][0] = 0;
+      if(c == '\n') continue;
+    }
+    lines[count][col++] = c;
+    lines[count][col] = 0;
+  }
+  int total = n ? (int)(count + 1) : 0;   // lines held (ring may have wrapped)
+  if(n >= sizeof(txt) - 1) total = 48;
+  if(scroll > total - 9) scroll = total > 9 ? total - 9 : 0;
+  for(int r = 0; r < 9; r++)
+  {
+    int idx = count - (8 - r) - scroll;
+    if(idx < 0) { if(total < 48) continue; idx += 48; }
+    text(lines[idx % 48], 4, 60 + r * 10, GC(101, 240, 170), FONT_DEFAULT);
+  }
+  if(!n)
+    text(mode == DEC_NAVTEX ? "NAVTEX broadcasts are scheduled; messages start with ZCZC"
+                            : "Tune to a signal; the decoder finds the tone itself", 160, 100, G_DIM, FONT_DEFAULT, TC_DATUM);
+
+  switch(focus)
+  {
+    case F_LIST: hintBar("PRESET", "SCROLL", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "PRESET", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+  }
+}
+
 static void drawTable()
 {
   int mode = decoderMode();
+  if(decoderIsText(mode)) { drawTextView(mode); return; }
   spr.fillSprite(G_TABLE);
 
-  // Header line: mode, dial, message count, UTC
-  spr.fillRect(0, 0, 320, 16, G_BAR);
-  const char *mname = mode == DEC_FT4 ? "FT4" : mode == DEC_WSPR ? "WSPR" : "FT8";
-  if(focus == F_MODE)
-  {
-    spr.fillRect(0, 0, 34, 15, G_ORANGE);
-    text(PICK_NAMES[pickIdx], 17, 4, GC(30, 20, 0), FONT_DEFAULT, TC_DATUM);
-  }
-  else text(mname, 3, 1, G_YELLOW, FONT_SMALL);
-  char f[16], unit[4], buf[40];
-  freqText(f, sizeof(f), unit);
-  snprintf(buf, sizeof(buf), "%s %s", f, bandModeDesc[currentMode]);
-  text(buf, 40, 1, G_WHITE, FONT_SMALL);
   int last = decoderLastCount();
-  if(decoderBusy()) snprintf(buf, sizeof(buf), "DECODING");
-  else if(last >= 0) snprintf(buf, sizeof(buf), "+%d MSG", last);
-  else buf[0] = 0;
-  text(buf, 160, 1, G_YELLOW, FONT_SMALL);
-  utcText(buf, sizeof(buf), true);
-  text(buf, 318, 1, clockAvailable() ? G_GREEN : G_RED, FONT_SMALL, TR_DATUM);
+  char status[16];
+  if(decoderBusy()) snprintf(status, sizeof(status), "DECODING");
+  else if(last >= 0) snprintf(status, sizeof(status), "+%d MSG", last);
+  else status[0] = 0;
+  drawDecoderTop(mode, status);
   // Slot progress
   spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
-
-  // Band tiles
-  int cur = currentHamBand();
-  for(int i = 0; i < HAM_COUNT; i++)
-  {
-    int x = i * 32, y = 18;
-    bool isCur = i == cur, isSel = focus == F_BAND && i == bandSel;
-    spr.fillRect(x + 1, y, 30, 16, isCur ? G_ORANGE : G_CHIP);
-    spr.drawRect(x + 1, y, 30, 16, isSel ? G_YELLOW : G_EDGE);
-    if(isSel) spr.drawRect(x + 2, y + 1, 28, 14, G_YELLOW);
-    text(HAM[i].name, x + 16, y + 4, isCur ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
-  }
 
   // Thin waterfall strip of the audio passband
   specDraw(0, 36, 320, 10, 0, 3000);
@@ -723,13 +860,14 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
   switch(focus)
   {
     case F_LIST:
-      scroll = constrain(scroll + enc, 0, 47);
+      // Text view scrolls back in time; the table scrolls down the list
+      scroll = constrain(scroll + (decoderIsText(decoderMode()) ? -enc : enc), 0, 47);
       break;
     case F_BAND:
-      bandSel = wrapIdx(bandSel, enc, 0, HAM_COUNT - 1);
+      bandSel = wrapIdx(bandSel, enc, 0, presetCount(decoderMode()) - 1);
       break;
     case F_MODE:
-      pickIdx = wrapIdx(pickIdx, enc, 0, 3);
+      pickIdx = wrapIdx(pickIdx, enc, 0, MODE_COUNT - 1);
       break;
   }
   return true;
@@ -780,17 +918,18 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
   switch(focus)
   {
     case F_LIST:
-      bandSel = currentHamBand() >= 0 ? currentHamBand() : 3;
+      bandSel = currentPreset(decoderMode());
+      if(bandSel < 0) bandSel = 0;
       focus = F_BAND;
       break;
     case F_BAND:
-      if(bandSel != currentHamBand()) startDecoder(decoderMode(), bandSel);
-      pickIdx = decoderMode() - 1;
+      if(bandSel != currentPreset(decoderMode())) startDecoder(decoderMode(), bandSel);
+      pickIdx = modeIndex(decoderMode());
       focus = F_MODE;
       break;
     case F_MODE:
-      if(pickIdx == 3) { decoderSetMode("off"); currentCmd = CMD_NONE; }
-      else if(pickIdx + 1 != decoderMode()) startDecoder(pickIdx + 1, -1);
+      if(MODES[pickIdx] == DEC_OFF) { decoderSetMode("off"); currentCmd = CMD_NONE; }
+      else if(MODES[pickIdx] != decoderMode()) startDecoder(MODES[pickIdx], -1);
       focus = F_LIST;
       break;
   }

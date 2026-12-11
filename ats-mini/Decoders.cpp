@@ -6,6 +6,7 @@
 #include "AudioCapture.h"
 #include "RxWeb.h"
 #include "Wspr.h"
+#include "TextDecoders.h"
 #include "src/ft8/monitor.h"
 #include "src/ft8/decode.h"
 #include "src/ft8/message.h"
@@ -74,6 +75,10 @@ static const char *modeName(int m)
     case DEC_FT8: return "FT8";
     case DEC_FT4: return "FT4";
     case DEC_WSPR: return "WSPR";
+    case DEC_CW: return "CW";
+    case DEC_RTTY: return "RTTY";
+    case DEC_PSK31: return "PSK31";
+    case DEC_NAVTEX: return "NAVTEX";
     default: return "OFF";
   }
 }
@@ -282,6 +287,87 @@ static int decodeWsprSlot(const int16_t *audio, uint32_t n, int64_t slotEpochUs,
   return found;
 }
 
+//
+// Text modes: continuous decoding into a text ring
+//
+static constexpr size_t TEXT_RING = 2048;
+static char textRing[TEXT_RING];
+static size_t textHead = 0, textLen = 0;
+static char textInfo[48] = "";
+static String textBatch;
+
+static void textEmit(char c, void *)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  textRing[textHead] = c;
+  textHead = (textHead + 1) % TEXT_RING;
+  if(textLen < TEXT_RING) textLen++;
+  if(textBatch.length() < 400)
+  {
+    if(c == '\n') textBatch += "\\n";
+    else if(c == '"' || c == '\\') { textBatch += '\\'; textBatch += c; }
+    else if((uint8_t)c >= 0x20) textBatch += c;
+  }
+  seq++;
+}
+
+size_t decoderText(char *out, size_t max)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  size_t n = textLen < max - 1 ? textLen : max - 1;
+  for(size_t i = 0; i < n; i++) out[i] = textRing[(textHead + TEXT_RING - n + i) % TEXT_RING];
+  out[n] = 0;
+  return n;
+}
+
+void decoderTextInfo(char *out, size_t max)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  strncpy(out, textInfo, max - 1);
+  out[max - 1] = 0;
+}
+
+static void runTextMode(int m)
+{
+  static const int map[] = { 0, 0, 0, 0, TXT_CW, TXT_RTTY, TXT_PSK31, TXT_NAVTEX };
+  TextDecoder *td = textDecoderCreate(map[m], AUDIO_RATE);
+  if(!td) { requestedMode = DEC_OFF; return; }
+  td->onChar(textEmit, nullptr);
+  static int16_t chunk[1200];
+  uint32_t pos = audioWritePos();
+  uint32_t lastInfo = 0, lastBatch = 0;
+  while(requestedMode.load() == m && audioCaptureRunning())
+  {
+    size_t n = audioRead(pos, chunk, 1200);
+    if(n) td->process(chunk, n);
+    else vTaskDelay(pdMS_TO_TICKS(20));
+    uint32_t now = millis();
+    if(now - lastInfo > 500)
+    {
+      lastInfo = now;
+      char buf[48];
+      td->info(buf, sizeof(buf));
+      std::lock_guard<std::mutex> lock(outMutex);
+      if(strcmp(buf, textInfo)) { strcpy(textInfo, buf); seq++; }
+    }
+    if(now - lastBatch > 300)
+    {
+      lastBatch = now;
+      String j;
+      {
+        std::lock_guard<std::mutex> lock(outMutex);
+        if(textBatch.length())
+        {
+          j = "{\"t\":\"txt\",\"p\":\""; j += modeName(m); j += "\",\"c\":\""; j += textBatch; j += "\"}";
+          textBatch = "";
+        }
+      }
+      if(j.length()) publish(j, false);
+    }
+  }
+  delete td;
+}
+
 static int64_t epochNowUs(int64_t *monoUs)
 {
   struct timeval tv;
@@ -298,7 +384,13 @@ static void decodeLoop(void *)
   for(;;)
   {
     int m = requestedMode.load();
-    if(m == DEC_OFF || !clockAvailable() || !audioCaptureRunning())
+    if(decoderIsText(m) && audioCaptureRunning())
+    {
+      slotProgress = 0;
+      runTextMode(m);
+      continue;
+    }
+    if(m == DEC_OFF || decoderIsText(m) || !clockAvailable() || !audioCaptureRunning())
     {
       slotProgress = 0;
       vTaskDelay(pdMS_TO_TICKS(200));
@@ -387,6 +479,10 @@ void decoderSetMode(const char *name)
   if(!strcasecmp(name, "ft8")) m = DEC_FT8;
   else if(!strcasecmp(name, "ft4")) m = DEC_FT4;
   else if(!strcasecmp(name, "wspr")) m = DEC_WSPR;
+  else if(!strcasecmp(name, "cw")) m = DEC_CW;
+  else if(!strcasecmp(name, "rtty")) m = DEC_RTTY;
+  else if(!strcasecmp(name, "psk31")) m = DEC_PSK31;
+  else if(!strcasecmp(name, "navtex")) m = DEC_NAVTEX;
 
   if(m != DEC_OFF && activeMode == DEC_OFF)
   {
@@ -400,7 +496,12 @@ void decoderSetMode(const char *name)
   else if(m == DEC_OFF && activeMode != DEC_OFF)
     audioCaptureRelease();
 
-  if(m != activeMode) { lastCount = -1; lastSlotEpoch = 0; }
+  if(m != activeMode)
+  {
+    lastCount = -1; lastSlotEpoch = 0;
+    std::lock_guard<std::mutex> lock(outMutex);
+    textLen = 0; textInfo[0] = 0;
+  }
   activeMode = m;
   requestedMode = m;
 

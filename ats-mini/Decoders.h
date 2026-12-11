@@ -5,10 +5,11 @@
 
 // Digital mode decoders that run on the radio from the GPIO11 audio:
 // FT8 and FT4 (ft8_lib), and WSPR.
-enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR };
+enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX };
+static inline bool decoderIsText(int m) { return m >= DEC_CW; }
 
 // Main loop only.
-void decoderSetMode(const char *name);   // "off", "ft8", "ft4", "wspr"
+void decoderSetMode(const char *name);   // off, ft8, ft4, wspr, cw, rtty, psk31, navtex
 bool decoderTick();                      // publishes results; returns redraw
 const char *decoderStatusJson();         // small JSON object for the status message
 int decoderMode();
@@ -30,5 +31,9 @@ uint32_t decoderSeq();                       // changes when rows or slot state 
 int decoderProgress();                       // 0..100 of the current slot
 int decoderLastCount();                      // decodes in the last slot, -1 if none yet
 bool decoderBusy();
+
+// Text modes: the most recent received text (up to max-1 chars) and a status line
+size_t decoderText(char *out, size_t max);
+void decoderTextInfo(char *out, size_t max);
 
 #endif
