@@ -1,59 +1,58 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ATS Mini Receiver</title>
+<title>GoldenMini</title>
 <style>
-:root{--bg:#0b1419;--card:#13222b;--line:#24404d;--fg:#dce8ee;--dim:#86a1ad;--acc:#3fc1ff;--ok:#5bd68a;--warn:#ffb648;--bad:#ff6b6b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 18px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-#freq{font:600 30px/1 ui-monospace,Menlo,Consolas,monospace;color:var(--acc);letter-spacing:.5px;cursor:pointer}
-#meta{color:var(--dim)}#meta b{color:var(--fg);font-weight:600}
-#conn{margin-left:auto;font-size:12px;padding:2px 8px;border-radius:9px;background:#3a2a1a;color:var(--warn)}
-#conn.ok{background:#173524;color:var(--ok)}
-main{padding:8px 10px 40px;max-width:1100px;margin:auto}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
-button,select,input{font:inherit;color:var(--fg);background:#1b313d;border:1px solid var(--line);border-radius:7px;padding:6px 10px}
-button{cursor:pointer}button:hover{border-color:var(--acc)}button.on{background:var(--acc);color:#04202d;border-color:var(--acc);font-weight:600}
-button.big{padding:8px 14px;font-weight:600}input[type=number],input.f{width:120px}input[type=range]{padding:0;width:130px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:10px 0}
-.small{font-size:12px;color:var(--dim)}.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}
-canvas{display:block;width:100%;background:#000;border-radius:6px;touch-action:none}
-#specwrap{position:relative}#cursor{position:absolute;top:0;bottom:0;width:1px;background:#fff8;pointer-events:none;display:none}
-#scale{display:flex;justify-content:space-between;font:11px ui-monospace,monospace;color:var(--dim);margin-top:2px}
-nav{display:flex;gap:4px;margin-top:12px;border-bottom:1px solid var(--line);overflow-x:auto}
-nav button{border-radius:7px 7px 0 0;border-bottom:none;background:transparent}nav button.on{background:var(--card);color:var(--acc);border-color:var(--line)}
+:root{--bg:#06111a;--card:#12212c;--line:#264252;--fg:#eef6f8;--dim:#93aeb9;--acc:#4fe39a;--acc2:#0a8457;--field:#0a1720;--warn:#ffc65c;--bad:#ff7a7a;--ok:#4fe39a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:620px;margin:auto;padding:16px 14px 48px}
+.top{display:flex;align-items:center;gap:10px}.top h1{font-size:22px;margin:0;color:var(--acc);letter-spacing:.3px}.sub{color:var(--dim);font-size:13px}
+#conn{margin-left:auto;font-size:12px;padding:3px 10px;border-radius:20px;background:#3b2c17;color:var(--warn)}#conn.ok{background:#0f3324;color:var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
+#freq{text-align:center;font:700 46px/1.1 system-ui,sans-serif;color:#57f0a6;padding:10px 0 2px;cursor:pointer;font-variant-numeric:tabular-nums}
+#meta{text-align:center;color:#8cc6d8;font-size:14px}#meta b{color:var(--fg);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
+button{min-height:48px;border:0;border-radius:12px;background:#1c3846;color:#fff;font:600 16px system-ui,sans-serif;padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:active{background:#25604b}button.on{background:var(--acc2);color:#fff}button.primary,button.big{background:var(--acc2);min-height:54px;font-size:18px}
+select,input{font:inherit;color:#f2f8fa;background:var(--field);border:1px solid #365161;border-radius:10px;min-height:46px;padding:6px 12px}
+input.f{flex:1;min-width:120px}input[type=range]{padding:0;min-height:0;accent-color:var(--acc);width:130px}input[type=checkbox]{min-height:0;accent-color:var(--acc)}
+label{color:#b3c6ce;font-size:14px}.small{font-size:13px;color:var(--dim)}.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+canvas{display:block;width:100%;background:#000;border-radius:10px;touch-action:none}
+#specwrap{position:relative;margin-top:12px}#cursor{position:absolute;top:0;bottom:0;width:1px;background:#ffffff90;pointer-events:none;display:none}
+#scale{display:flex;justify-content:space-between;font:11px ui-monospace,monospace;color:var(--dim);margin-top:3px}
+nav{display:flex;gap:6px;margin-top:16px;overflow-x:auto}nav button{min-height:40px;font-size:14px;background:#14262f;border:1px solid var(--line)}nav button.on{background:var(--acc2);border-color:var(--acc2)}
 .panel{display:none}.panel.on{display:block}
-table{width:100%;border-collapse:collapse;font:12px ui-monospace,Menlo,Consolas,monospace}
-td,th{padding:3px 5px;border-bottom:1px solid #1d3440;text-align:left;white-space:nowrap}th{color:var(--dim);font-weight:500}
-tr.cq td{color:#ffe28a}tr.me td{color:#ff9bd2}
-#declist{max-height:340px;overflow:auto}
-.bar{height:6px;background:#1b313d;border-radius:3px;overflow:hidden;flex:1;min-width:80px}.bar>i{display:block;height:100%;background:var(--acc);width:0}
-#smeter{display:inline-block;width:110px;height:10px;background:#1b313d;border-radius:5px;overflow:hidden;vertical-align:middle}#smeter>i{display:block;height:100%;background:linear-gradient(90deg,#5bd68a,#ffe066 60%,#ff6b6b);width:0}
-.imgwrap{overflow:auto;max-height:70vh;background:#000;border-radius:6px}
-.imgwrap canvas{width:auto;max-width:100%;image-rendering:auto}
-#kiwilist{max-height:220px;overflow:auto}#kiwilist tr{cursor:pointer}#kiwilist tr:hover td{background:#1b313d}
+table{width:100%;border-collapse:collapse;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace}
+td,th{padding:4px 6px;border-bottom:1px solid #1b3240;text-align:left;white-space:nowrap}th{color:var(--dim);font-weight:500}
+tr.cq td{color:#ffe08a}tr.me td{color:#ff9bd2}
+#declist{max-height:360px;overflow:auto;background:#08141c;border-radius:10px;margin-top:8px}#declist tr:not(.cq):not(.me) td:nth-child(6){color:#65f0aa}#declist td:nth-child(6){font-weight:600}
+.bar{height:8px;background:#1c3846;border-radius:4px;overflow:hidden;flex:1;min-width:80px}.bar>i{display:block;height:100%;background:var(--acc);width:0}
+#smeter{display:inline-block;width:120px;height:10px;background:#1c3846;border-radius:5px;overflow:hidden;vertical-align:middle}#smeter>i{display:block;height:100%;background:linear-gradient(90deg,#4fe39a,#ffe066 60%,#ff7a7a);width:0}
+.imgwrap{overflow:auto;max-height:70vh;background:#000;border-radius:10px}.imgwrap canvas{width:auto;max-width:100%}
+#infotab th{width:45%}
 </style></head><body>
-<header>
-  <div id="freq" title="Click to enter a frequency">--</div>
-  <div id="meta"><b id="band">-</b> · <b id="mode">-</b> · BW <b id="bwd">-</b> · <span id="smeter"><i></i></span> <span id="sig">-</span></div>
-  <div id="conn">offline</div>
-</header>
+
 <main>
+<div class="top"><div><h1>GOLDENMINI</h1><div class="sub">ATS Mini receiver · audio, decoders and images</div></div><div id="conn">offline</div></div>
+<div class="card">
+  <div id="freq" title="Tap to enter a frequency">--</div>
+  <div id="meta"><b id="band">-</b> · <b id="mode">-</b> · BW <b id="bwd">-</b><br><span id="smeter"><i></i></span> <span id="sig">-</span></div>
+</div>
 <div class="card">
   <div class="row">
     <button class="big" id="audioBtn">▶ Listen</button>
-    <select id="src" title="Audio source"><option value="radio">Radio (GPIO11)</option><option value="kiwi">KiwiSDR</option></select>
     <label class="small">Vol <input type="range" id="pvol" min="0" max="200" value="100"></label>
     <label class="small"><input type="checkbox" id="agc" checked> AGC</label>
     <button id="spkBtn" title="Radio speaker">Speaker on</button>
   </div>
-  <div class="row" id="modes"></div>
-  <div class="row">
+  <div class="grid4" id="modes"></div>
+  <div class="grid4">
     <button data-step="-10000">−10k</button><button data-step="-1000">−1k</button><button data-step="-100">−100</button><button data-step="-10">−10</button>
     <button data-step="10">+10</button><button data-step="100">+100</button><button data-step="1000">+1k</button><button data-step="10000">+10k</button>
   </div>
   <div class="row">
-    <input class="f" id="fin" placeholder="kHz" inputmode="decimal"><button id="go">Tune</button>
+    <input class="f" id="fin" placeholder="kHz" inputmode="decimal"><button id="go" class="primary">Tune</button>
     <select id="bands"></select><select id="bw"></select>
     <label class="small">Radio vol <input type="range" id="rvol" min="0" max="63"></label>
     <button id="muteBtn">Mute</button>
@@ -66,10 +65,10 @@ tr.cq td{color:#ffe28a}tr.me td{color:#ff9bd2}
   <div id="cursor"></div>
 </div>
 <div id="scale"></div>
-<div class="small" id="wfhint">Audio waterfall of the selected source. In USB/LSB, tap a signal to tune to it.</div>
+<div class="small" id="wfhint">Audio waterfall from the radio. In USB/LSB, tap a signal to tune to it.</div>
 
 <nav id="tabs">
-  <button data-p="dec" class="on">FT8 · FT4 · WSPR</button><button data-p="sstv">SSTV</button><button data-p="fax">WEFAX</button><button data-p="kiwi">KiwiSDR</button><button data-p="info">Info</button>
+  <button data-p="dec" class="on">FT8 · FT4 · WSPR</button><button data-p="sstv">SSTV</button><button data-p="fax">WEFAX</button><button data-p="info">Info</button>
 </nav>
 
 <section class="panel on card" id="p-dec">
@@ -96,7 +95,7 @@ tr.cq td{color:#ffe28a}tr.me td{color:#ff9bd2}
     <span class="small" id="sstvStat">Waiting for VIS…</span>
   </div>
   <div class="imgwrap"><canvas id="sstvImg" width="320" height="256" style="width:640px"></canvas></div>
-  <div class="small">Tune USB so the SSTV signal sits between 1100 and 2300 Hz (e.g. 14.230 MHz USB). Decoded in the browser from the selected audio source.</div>
+  <div class="small">Tune USB so the SSTV signal sits between 1100 and 2300 Hz (e.g. 14.230 MHz USB). Decoded in the browser from the radio audio.</div>
 </section>
 
 <section class="panel card" id="p-fax">
@@ -111,19 +110,6 @@ tr.cq td{color:#ffe28a}tr.me td{color:#ff9bd2}
   <div class="small">Tune USB 1.9 kHz below the published WEFAX frequency (e.g. DWD 7880 → 7878.1 kHz). Tap the image to set the left edge.</div>
 </section>
 
-<section class="panel card" id="p-kiwi">
-  <div class="row">
-    <input id="kiwiHost" placeholder="host:port" style="width:220px"><input id="kiwiPw" placeholder="password (optional)" style="width:150px" type="password">
-    <button id="kiwiConn" class="big">Connect</button><button id="kiwiList">Public list</button>
-    <label class="small"><input type="checkbox" id="kiwiFollow" checked> Follow radio tuning</label>
-  </div>
-  <div class="row small"><span id="kiwiStat">Not connected. Your phone needs internet access (radio on your home Wi-Fi).</span></div>
-  <div class="row small">Zoom <input type="range" id="kiwiZoom" min="0" max="10" value="6"> <span id="kiwiSpan"></span></div>
-  <canvas id="kiwiWf" width="1024" height="160"></canvas>
-  <div id="kiwiScale" class="small" style="display:flex;justify-content:space-between"></div>
-  <div id="kiwiPick" style="display:none"><input id="kiwiFilter" placeholder="Filter (country, name, band)" style="width:100%;margin:6px 0"><div id="kiwilist"><table><tbody id="kiwibody"></tbody></table></div></div>
-  <div class="small">Listens to a remote KiwiSDR receiver. Tap its waterfall to tune both the radio and the KiwiSDR. Audio plays on this device.</div>
-</section>
 
 <section class="panel card" id="p-info">
   <table id="infotab"></table>
@@ -144,7 +130,7 @@ function send(s){if(ws&&ws.readyState===1)ws.send(s)}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
   ws.binaryType='arraybuffer';
-  ws.onopen=()=>{wsOk=true;$('conn').textContent='connected';$('conn').className='ok';syncClock();if(player.running&&source==='radio')send('audio 1');fetchHistory()};
+  ws.onopen=()=>{wsOk=true;$('conn').textContent='connected';$('conn').className='ok';syncClock();if(player.running)send('audio 1');fetchHistory()};
   ws.onclose=()=>{wsOk=false;$('conn').textContent='offline';$('conn').className='';setTimeout(connect,1500)};
   ws.onerror=()=>ws.close();
   ws.onmessage=ev=>{
@@ -152,7 +138,7 @@ function connect(){
     const b=ev.data;if(b.byteLength<8)return;const v=new DataView(b);
     if(v.getUint8(0)!==1)return;const n=v.getUint16(2,true);
     const pcm=new Int16Array(b,8,n);const f=new Float32Array(n);for(let i=0;i<n;i++)f[i]=pcm[i]/32768;
-    if(source==='radio')onAudio(f,hello?hello.rate:12000);
+    onAudio(f,hello?hello.rate:12000);
   };
 }
 function syncClock(){send('time '+Date.now())}
@@ -191,7 +177,7 @@ function showStatus(){
   document.querySelectorAll('[data-dec]').forEach(b=>b.classList.toggle('on',b.dataset.dec.toUpperCase()===d.mode));
   $('clkwarn').textContent=st.clk?'':'Radio clock not set';
   if(d.mode!=='OFF'&&!/SB$/.test(st.m))$('clkwarn').textContent+=' · switch to USB';
-  updateScale();kiwiFollowRadio();updateInfo();
+  updateScale();updateInfo();
 }
 
 // ---------- controls ----------
@@ -206,7 +192,7 @@ $('spkBtn').onclick=()=>send('spk '+(st&&st.spk?0:1));
 $('syncClk').onclick=syncClock;
 
 // ---------- audio playback ----------
-let source=store('src')||'radio';$('src').value=source;
+const source='radio';
 const player={ctx:null,gain:null,next:0,running:false,agc:1,
   start(){if(!this.ctx){this.ctx=new (window.AudioContext||window.webkitAudioContext)();this.gain=this.ctx.createGain();this.gain.connect(this.ctx.destination)}
     this.ctx.resume();this.running=true;this.next=0;this.setVol()},
@@ -223,10 +209,8 @@ const player={ctx:null,gain:null,next:0,running:false,agc:1,
 $('pvol').oninput=()=>player.setVol();
 $('audioBtn').onclick=()=>{
   if(player.running){player.stop();send('audio 0');$('audioBtn').textContent='▶ Listen';$('audioBtn').classList.remove('on');return}
-  player.start();if(source==='radio')send('audio 1');$('audioBtn').textContent='■ Stop';$('audioBtn').classList.add('on')
+  player.start();send('audio 1');$('audioBtn').textContent='■ Stop';$('audioBtn').classList.add('on')
 };
-$('src').onchange=e=>{source=e.target.value;store('src',source);send('audio '+(source==='radio'&&player.running?1:0));
-  if(source==='kiwi'&&!kiwi.snd)toast('Connect a KiwiSDR in the KiwiSDR tab')};
 // The radio keeps streaming for the decoders' sake only while this page asks for it
 function onAudio(f,rate){player.push(f,rate);specPush(f,rate);sstv.push(f,rate);fax.push(f,rate)}
 
@@ -259,11 +243,11 @@ function specFrame(){
   wctx.putImageData(row,0,0);
   sctx.fillStyle='#000';sctx.fillRect(0,0,N,spec.height);sctx.strokeStyle='#1d3440';
   for(let k=1000;k<specRate/2;k+=1000){const x=k/(specRate/2)*N;sctx.beginPath();sctx.moveTo(x,0);sctx.lineTo(x,spec.height);sctx.stroke()}
-  sctx.strokeStyle='#3fc1ff';sctx.beginPath();
+  sctx.strokeStyle='#57f0a6';sctx.beginPath();
   for(let x=0;x<N;x++){const v=avg[x>>1];const y=spec.height-(v-wfMin)/(wfMax-wfMin+10)*spec.height;x?sctx.lineTo(x,y):sctx.moveTo(x,y)}sctx.stroke();
 }
 function updateScale(){const s=$('scale');let h='';const ssb=st&&/SB$/.test(st.m);
-  for(let k=0;k<=6;k++){const a=k*specRate/12;h+='<span>'+(ssb?fmtKHz(st.m==='USB'?st.f+a:st.f-a):(a/1000).toFixed(1)+'k')+'</span>'}s.innerHTML=h}
+  for(let k=0;k<=4;k++){const a=k*specRate/8;h+='<span>'+(ssb?fmtKHz(st.m==='USB'?st.f+a:st.f-a):(a/1000).toFixed(1)+'k')+'</span>'}s.innerHTML=h}
 function audioHzAt(e,c){const r=c.getBoundingClientRect();return(e.clientX-r.left)/r.width*specRate/2}
 [spec,wf].forEach(c=>{
   c.addEventListener('pointermove',e=>{const r=c.getBoundingClientRect(),cur=$('cursor');cur.style.display='block';cur.style.left=(e.clientX-r.left)+'px'});
@@ -302,7 +286,7 @@ function drawMap(){
   const P=ll=>[(ll[1]+180)/360*W,(90-ll[0])/180*H];
   const me=grid2ll($('myloc').value);const now=decs.length?decs[decs.length-1].ts:'';
   decs.forEach(d=>{if(!d.ll)return;const[px,py]=P(d.ll);const fresh=d.ts===now;
-    if(me){const[mx,my]=P(me);x.strokeStyle=fresh?'#3fc1ff55':'#3fc1ff18';x.beginPath();x.moveTo(mx,my);x.lineTo(px,py);x.stroke()}
+    if(me){const[mx,my]=P(me);x.strokeStyle=fresh?'#57f0a655':'#57f0a618';x.beginPath();x.moveTo(mx,my);x.lineTo(px,py);x.stroke()}
     x.fillStyle=d.p==='WSPR'?'#ff9bd2':fresh?'#ffe28a':'#5bd68a';x.beginPath();x.arc(px,py,fresh?4:3,0,7);x.fill()});
   if(me){const[mx,my]=P(me);x.fillStyle='#ff6b6b';x.beginPath();x.arc(mx,my,5,0,7);x.fill()}
 }
@@ -426,71 +410,6 @@ $('faxStop').onclick=()=>{fax.state='idle';$('faxStat').textContent='Stopped ('+
 $('faxSave').onclick=()=>savePng(fax.c,'wefax');
 $('faxSlant').oninput=e=>$('faxSlantV').textContent=e.target.value;
 fax.c.addEventListener('click',e=>{const r=fax.c.getBoundingClientRect();const x=Math.round((e.clientX-r.left)/r.width*FAX_W);fax.shift=((fax.shift||0)+x)%FAX_W;fax.redraw()});
-
-// ---------- KiwiSDR client ----------
-const kiwi={snd:null,wf:null,rate:12000,keep:null,zoom:6,wfStart:0,wfSpan:30e6,
-  url(path){const h=$('kiwiHost').value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');return 'ws://'+(h.includes(':')?h:h+':8073')+'/'+Date.now()+'/'+path},
-  status(t){$('kiwiStat').textContent=t},
-  connect(){this.close();const host=$('kiwiHost').value.trim();if(!host){this.status('Enter a KiwiSDR host');return}store('kiwiHost',host);
-    const auth='SET auth t=kiwi p='+encodeURIComponent($('kiwiPw').value);
-    try{this.snd=new WebSocket(this.url('SND'));this.wf=new WebSocket(this.url('W/F'))}catch(e){this.status('Cannot connect: '+e.message);return}
-    this.snd.binaryType=this.wf.binaryType='arraybuffer';this.status('Connecting to '+host+'…');
-    this.snd.onopen=()=>{this.snd.send(auth);['SET squelch=0 max=0','SET genattn=0','SET gen=0 mix=-1','SET ident_user=ATS-Mini','SET compression=0','SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50'].forEach(s=>this.snd.send(s));this.tune(true)};
-    this.wf.onopen=()=>{this.wf.send(auth);['SET maxdb=-10 mindb=-120','SET wf_speed=3','SET wf_comp=0'].forEach(s=>this.wf.send(s));this.setZoom()};
-    this.snd.onmessage=e=>this.onSnd(e.data);this.wf.onmessage=e=>this.onWf(e.data);
-    this.snd.onclose=()=>{this.status('KiwiSDR disconnected');this.close();$('kiwiConn').textContent='Connect'};
-    this.snd.onerror=()=>this.status('KiwiSDR connection failed (is the phone online?)');
-    this.keep=setInterval(()=>{if(this.snd&&this.snd.readyState===1)this.snd.send('SET keepalive');if(this.wf&&this.wf.readyState===1)this.wf.send('SET keepalive')},5000);
-    $('kiwiConn').textContent='Disconnect'},
-  close(){clearInterval(this.keep);[this.snd,this.wf].forEach(s=>{if(s){s.onclose=null;try{s.close()}catch(e){}}});this.snd=this.wf=null},
-  msg(txt){if(!this.snd)return;txt.split(' ').forEach(kv=>{const[k,v]=kv.split('=');
-    if(k==='audio_rate'){this.snd.send('SET AR OK in='+v+' out=48000')}
-    if(k==='sample_rate')this.rate=parseFloat(v);
-    if(k==='too_busy')this.status('KiwiSDR is full ('+v+' users) – try another');
-    if(k==='badp'&&v==='1')this.status('KiwiSDR password required/wrong');
-    if(k==='down')this.status('KiwiSDR is down');
-    if(k==='inactivity_timeout')this.status('KiwiSDR inactivity timeout');
-    if(k==='freq_offset'&&+v)this.status('Note: this KiwiSDR uses a frequency offset of '+v+' kHz')})},
-  onSnd(b){const tag=String.fromCharCode(...new Uint8Array(b,0,3));
-    if(tag==='MSG'){this.msg(new TextDecoder().decode(new Uint8Array(b,4)));return}
-    if(tag!=='SND')return;const v=new DataView(b);const smeter=v.getUint16(8,false);const n=(b.byteLength-10)>>1;
-    const f=new Float32Array(n);for(let i=0;i<n;i++)f[i]=v.getInt16(10+i*2,false)/32768;
-    this.status('Listening · S '+(smeter/10-127).toFixed(0)+' dBm · '+this.rate.toFixed(0)+' Hz');
-    if(source==='kiwi')onAudio(f,this.rate)},
-  onWf(b){const tag=String.fromCharCode(...new Uint8Array(b,0,3));
-    if(tag==='MSG'){new TextDecoder().decode(new Uint8Array(b,4)).split(' ').forEach(kv=>{const[k,v]=kv.split('=');if(k==='wf_setup'||k==='zoom_max'){}});return}
-    if(tag!=='W/F')return;const d=new Uint8Array(b,16);this.drawWf(d)},
-  drawWf(d){const c=$('kiwiWf'),x=c.getContext('2d'),W=c.width;x.drawImage(c,0,0,W,c.height-1,0,1,W,c.height-1);
-    const im=x.createImageData(W,1);for(let i=0;i<W;i++){const v=d[Math.floor(i*d.length/W)]-255;const k=Math.max(0,Math.min(255,((v+120)/90*255)|0));const p=pal[k];im.data[i*4]=p[0];im.data[i*4+1]=p[1];im.data[i*4+2]=p[2];im.data[i*4+3]=255}
-    x.putImageData(im,0,0);const cf=st?st.f:7e6;x.fillStyle='#ff6b6b';x.fillRect((cf-this.wfStart)/this.wfSpan*W,0,2,6)},
-  setZoom(){this.zoom=+$('kiwiZoom').value;this.wfSpan=30e6/Math.pow(2,this.zoom);const cf=st?st.f:7e6;
-    this.wfStart=Math.max(0,Math.min(30e6-this.wfSpan,cf-this.wfSpan/2));
-    $('kiwiSpan').textContent=fmtKHz(this.wfSpan)+' kHz span';
-    let h='';for(let k=0;k<=4;k++)h+='<span>'+fmtKHz(this.wfStart+k*this.wfSpan/4)+'</span>';$('kiwiScale').innerHTML=h;
-    if(this.wf&&this.wf.readyState===1)this.wf.send('SET zoom='+this.zoom+' cf='+((this.wfStart+this.wfSpan/2)/1000).toFixed(3))},
-  lastF:0,lastM:'',
-  tune(force){if(!this.snd||this.snd.readyState!==1||!st)return;if(!force&&st.f===this.lastF&&st.m===this.lastM)return;
-    if(st.f>30e6){this.status('KiwiSDR covers 0–30 MHz only');return}
-    this.lastF=st.f;this.lastM=st.m;const m=st.m.toLowerCase();
-    const pb={am:[-4900,4900],usb:[300,2700],lsb:[-2700,-300],fm:[-6000,6000]}[m]||[-4900,4900];
-    this.snd.send('SET mod='+(m==='fm'?'nbfm':m)+' low_cut='+pb[0]+' high_cut='+pb[1]+' freq='+(st.f/1000).toFixed(3));
-    if(st.f<this.wfStart||st.f>this.wfStart+this.wfSpan)this.setZoom()}
-};
-function kiwiFollowRadio(){if($('kiwiFollow').checked)kiwi.tune(false)}
-$('kiwiHost').value=store('kiwiHost')||'';
-$('kiwiConn').onclick=()=>{if(kiwi.snd){kiwi.close();kiwi.status('Disconnected');$('kiwiConn').textContent='Connect'}else kiwi.connect()};
-$('kiwiZoom').oninput=()=>kiwi.setZoom();
-$('kiwiWf').addEventListener('click',e=>{const r=$('kiwiWf').getBoundingClientRect();const f=kiwi.wfStart+(e.clientX-r.left)/r.width*kiwi.wfSpan;
-  const step=st&&/SB$/.test(st.m)?100:1000;send('f '+Math.round(f/step)*step)});
-$('kiwiList').onclick=()=>{$('kiwiPick').style.display='block';if(window.kiwisdr_com){showKiwis();return}
-  const s=document.createElement('script');s.src='http://rx.linkfanel.net/kiwisdr_com.js';s.onload=showKiwis;s.onerror=()=>kiwi.status('Could not load the public list (no internet on this device?)');document.head.appendChild(s)};
-$('kiwiFilter').oninput=showKiwis;
-function showKiwis(){const list=window.kiwisdr_com||[];const q=$('kiwiFilter').value.toLowerCase();let h='';
-  list.filter(k=>k&&k.url&&(!q||JSON.stringify(k).toLowerCase().includes(q))&&(k.offline!=='yes')).slice(0,200).forEach(k=>{
-    const host=k.url.replace(/^https?:\/\//,'').replace(/\/$/,'');const users=(k.users!==undefined?k.users+'/'+k.users_max:'');
-    h+=`<tr data-h="${host}"><td>${(k.name||host).replace(/</g,'&lt;').slice(0,60)}</td><td>${(k.loc||'').replace(/</g,'&lt;').slice(0,30)}</td><td>${users}</td></tr>`});
-  $('kiwibody').innerHTML=h||'<tr><td>No receivers</td></tr>';
-  $('kiwibody').querySelectorAll('tr[data-h]').forEach(r=>r.onclick=()=>{$('kiwiHost').value=r.dataset.h;$('kiwiPick').style.display='none';kiwi.connect()})}
 
 // ---------- tabs + info ----------
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));

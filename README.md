@@ -17,7 +17,6 @@ Open **http://&lt;radio-ip&gt;/rx** (or `http://192.168.4.1/rx` on the radio's o
 | **WSPR** decoding (own decoder: sync search, Fano, type-1 messages) | radio |
 | **SSTV** Martin M1/M2, Scottie S1/S2 with VIS auto-start | browser |
 | **WEFAX** 120/90/60 LPM with start/stop tones, phasing, slant and edge adjust | browser |
-| **KiwiSDR** client: public list, remote audio + waterfall, follows the radio's tuning | browser |
 | Phone-to-radio clock sync (needed for FT8/WSPR without internet) | radio |
 | Speaker off while listening on the phone, GPIO11 WAV capture (`/rx.wav?s=10`) | radio |
 
@@ -31,7 +30,7 @@ artifact for your board from the run:
 * `ospi` – ATS Mini with octal PSRAM (most V4 units, ESP32-S3 N16R8)
 * `qspi` – boards with quad PSRAM
 
-Flash `ats-mini.ino.merged.bin` at offset `0x0` (esptool, or the web flasher), or
+Flash `ats-mini.ino.merged.bin` at offset `0x0` (esptool, or https://espressif.github.io/esptool-js/), or
 upload `*-ota.bin` from the radio's **Update** page once this firmware is installed.
 
 The receiver page is edited in `web/rx.html`; run `python3 tools/embed_page.py`
