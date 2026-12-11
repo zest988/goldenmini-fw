@@ -17,4 +17,7 @@ struct WsprSpot
 // or -1 if memory could not be allocated.
 int wsprDecode(const int16_t *audio, uint32_t count, int sampleRate, WsprSpot *spots, int maxSpots);
 
+// Called regularly during the long decode so the caller can yield the CPU.
+extern void (*wsprYield)();
+
 #endif

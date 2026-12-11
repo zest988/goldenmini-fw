@@ -12,6 +12,7 @@
 #include "AudioCapture.h"
 
 #include <time.h>
+#include <esp_system.h>
 
 static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
 {
@@ -936,8 +937,27 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
   return true;
 }
 
+// Show once after boot why the radio restarted, if it was not a normal power-on
+static void reportResetReason()
+{
+  const char *why = nullptr;
+  switch(esp_reset_reason())
+  {
+    case ESP_RST_TASK_WDT: why = "Task watchdog"; break;
+    case ESP_RST_INT_WDT:  why = "Interrupt watchdog"; break;
+    case ESP_RST_WDT:      why = "Watchdog"; break;
+    case ESP_RST_PANIC:    why = "Crash (panic)"; break;
+    case ESP_RST_BROWNOUT: why = "Power dip (brownout)"; break;
+    default: break;
+  }
+  if(why) statusShow("Last restart:", why, 8000);
+}
+
 bool goldenTick()
 {
+  static bool reported = false;
+  if(!reported && millis() > 4000) { reported = true; reportResetReason(); }
+
   // Safety net: if the UI loop stalls while the waterfall runs, turn the
   // waterfall off so the knob and button always keep working.
   static uint32_t lastCall = 0, slowCount = 0;

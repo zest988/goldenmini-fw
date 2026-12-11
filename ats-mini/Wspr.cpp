@@ -36,6 +36,9 @@ static constexpr int NBINS = 2 * BMAX + 1;
 static constexpr float BIN_HZ = 375.0f / NFFT;
 static constexpr float CENTER_HZ = 1500.0f;
 
+void (*wsprYield)() = nullptr;
+static inline void yieldNow() { if(wsprYield) wsprYield(); }
+
 static inline int parity32(uint32_t x)
 {
   x ^= x >> 16; x ^= x >> 8; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1;
@@ -92,6 +95,7 @@ static int downconvert(const int16_t *audio, uint32_t count, kiss_fft_cpx *out, 
 
   for(uint32_t n = 0; n < count && nOut < maxOut; n++)
   {
+    if((n & 8191) == 0) yieldNow();
     float x = audio[n] * (1.0f / 32768.0f);
     r1[p1] = x * C8[n & 7];
     i1[p1] = x * S8[n & 7];
@@ -397,6 +401,7 @@ int wsprDecode(const int16_t *audio, uint32_t count, int sampleRate, WsprSpot *s
   }
   for(int l = 0; l < nframes; l++)
   {
+    if((l & 31) == 0) yieldNow();
     memset(fin, 0, sizeof(kiss_fft_cpx) * NFFT);
     memcpy(fin, bb + l * HOP, sizeof(kiss_fft_cpx) * SYM);
     kiss_fft(cfg, fin, fout);
@@ -444,6 +449,7 @@ int wsprDecode(const int16_t *audio, uint32_t count, int sampleRate, WsprSpot *s
   int bestL[NBINS], bestD[NBINS];
   for(int b0 = -BMAX; b0 <= BMAX - 6; b0++)
   {
+    if((b0 & 7) == 0) yieldNow();
     float best = -1; int bl = 0, bd = 0;
     for(int dd = -2; dd <= 2; dd++)
       for(int l = 0; l <= lmax; l++)
@@ -501,6 +507,7 @@ int wsprDecode(const int16_t *audio, uint32_t count, int sampleRate, WsprSpot *s
       {
         float t = t0c + dtk * (16.0f / BB_RATE);
         float f = f0c + dfk * (BIN_HZ / 3.0f);
+        yieldNow();
         symbolPowers(bb, nbb, t, f, driftHz, pw);
         float s = symbolSyncScore(pw);
         if(s > bestS) { bestS = s; bt = t; bf = f; }

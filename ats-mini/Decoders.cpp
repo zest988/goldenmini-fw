@@ -191,6 +191,11 @@ static String slotTimeText(int64_t slotEpochUs)
   return buf;
 }
 
+// The decoders run at idle priority and pause regularly. On their own they
+// would starve core 0's idle task, which the task watchdog watches (and
+// reboots the radio on timeout), and Wi-Fi.
+static void decoderYield() { vTaskDelay(1); }
+
 static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
 {
   monitor_t mon;
@@ -206,8 +211,10 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
 
   float *frame = (float *)malloc(mon.block_size * sizeof(float));
   if(!frame) { monitor_free(&mon); return -1; }
+  int blocks = 0;
   for(uint32_t pos = 0; pos + mon.block_size <= n; pos += mon.block_size)
   {
+    if((++blocks & 3) == 0) decoderYield();
     for(int i = 0; i < mon.block_size; i++) frame[i] = audio[pos + i] / 32768.0f;
     monitor_process(&mon, frame);
   }
@@ -218,12 +225,15 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
   ftx_message_t *decoded = (ftx_message_t *)malloc(sizeof(ftx_message_t) * MAX_DECODED);
   if(!candidates || !decoded) { free(candidates); free(decoded); monitor_free(&mon); return -1; }
 
+  decoderYield();
   int numCand = ftx_find_candidates(&mon.wf, MAX_CANDIDATES, candidates, 10);
+  decoderYield();
   int numDecoded = 0;
   String ts = slotTimeText(slotEpochUs);
 
   for(int c = 0; c < numCand && numDecoded < MAX_DECODED; c++)
   {
+    if((c & 3) == 0) decoderYield();
     const ftx_candidate_t *cand = &candidates[c];
     ftx_message_t message;
     ftx_decode_status_t status;
@@ -266,6 +276,7 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
 static int decodeWsprSlot(const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
 {
   static WsprSpot spots[32];
+  wsprYield = decoderYield;
   int found = wsprDecode(audio, n, AUDIO_RATE, spots, 32);
   if(found < 0) return found;
   String ts = slotTimeText(slotEpochUs);
@@ -339,7 +350,7 @@ static void runTextMode(int m)
   while(requestedMode.load() == m && audioCaptureRunning())
   {
     size_t n = audioRead(pos, chunk, 1200);
-    if(n) td->process(chunk, n);
+    if(n) { td->process(chunk, n); decoderYield(); }
     else vTaskDelay(pdMS_TO_TICKS(20));
     uint32_t now = millis();
     if(now - lastInfo > 500)
@@ -506,7 +517,7 @@ void decoderSetMode(const char *name)
   requestedMode = m;
 
   if(m != DEC_OFF && !decodeTask)
-    xTaskCreatePinnedToCore(decodeLoop, "decoder", 20480, nullptr, 1, &decodeTask, 0);
+    xTaskCreatePinnedToCore(decodeLoop, "decoder", 20480, nullptr, tskIDLE_PRIORITY, &decodeTask, 0);
 }
 
 int decoderMode() { return activeMode; }
