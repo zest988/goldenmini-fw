@@ -1,3 +1,4 @@
+#include "GoldenUI.h"
 #include "math.h"
 #include "Common.h"
 #include "Themes.h"
@@ -120,7 +121,8 @@ static int findBand(uint32_t freq, uint8_t mode, int preferredBand, int8_t prefe
 #define MENU_AGC_ATT     10
 #define MENU_AVC         11
 #define MENU_SOFTMUTE    12
-#define MENU_SETTINGS    13
+#define MENU_DECODER     13
+#define MENU_SETTINGS    14
 
 int8_t menuIdx = MENU_VOLUME;
 
@@ -139,6 +141,7 @@ static const char *menu[] =
   "AGC/ATTN",
   "AVC",
   "SoftMute",
+  "Decoder",
   "Settings",
 };
 
@@ -357,9 +360,9 @@ static uint8_t dateTimeSecond;
 //
 // UI Layout Menu
 //
-uint8_t uiLayoutIdx = 0;
+uint8_t uiLayoutIdx = UI_GOLDEN;
 const char *const uiLayoutDesc[] =
-{ "Default", "S-Meter" };
+{ "Default", "S-Meter", "Golden" };
 
 int getTotalUILayouts() { return(ITEM_COUNT(uiLayoutDesc)); }
 
@@ -1394,6 +1397,7 @@ static void clickMenu(int cmd, bool shortPress)
     case MENU_AGC_ATT:  currentCmd = CMD_AGC;       break;
     case MENU_BAND:     currentCmd = CMD_BAND;      break;
     case MENU_SETTINGS: currentCmd = CMD_SETTINGS;  break;
+    case MENU_DECODER:  decoderScreenOpen();        break;
     case MENU_SQUELCH:  currentCmd = CMD_SQUELCH;   break;
     case MENU_VOLUME:   clickVolumeMenu(shortPress);break;
     case MENU_VFO:      clickVfo(shortPress);       break;
@@ -1528,6 +1532,8 @@ bool doSideBar(uint16_t cmd, int16_t enc, int16_t enca)
     case CMD_SQUELCH:    doSquelch(enca);break;
     case CMD_UPDATEFW:   updateFwIdx = wrap_range(updateFwIdx, scrollDirection * enc, 0, LAST_ITEM(updateFwActions));break;
     case CMD_ABOUT:      doAbout(enc);break;
+    case CMD_DECODE:
+    case CMD_DECPICK:    return(decoderScreenRotate(cmd, scrollDirection * enc));
     default:             return(false);
   }
 
@@ -1561,6 +1567,8 @@ bool clickHandler(uint16_t cmd, bool shortPress)
     case CMD_SCAN:     clickScan(shortPress);break;
     case CMD_FREQ:     return(clickFreq(shortPress));
     case CMD_DATETIME: clickDateTime(shortPress);break;
+    case CMD_DECODE:
+    case CMD_DECPICK:  return(decoderScreenClick(cmd, shortPress));
     default:           return(false);
   }
 

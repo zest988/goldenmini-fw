@@ -2,6 +2,7 @@
 // INCLUDE FILES
 // =================================
 
+#include "GoldenUI.h"
 #include "Common.h"
 #include <Wire.h>
 #include "Rotary.h"
@@ -828,7 +829,8 @@ void loop()
   // Disable commands control
   if((currentTime - elapsedCommand) > ELAPSED_COMMAND)
   {
-    if(currentCmd != CMD_NONE && currentCmd != CMD_SEEK && currentCmd != CMD_SCAN && currentCmd != CMD_MEMORY)
+    if(currentCmd != CMD_NONE && currentCmd != CMD_SEEK && currentCmd != CMD_SCAN && currentCmd != CMD_MEMORY &&
+       currentCmd != CMD_DECODE && currentCmd != CMD_DECPICK)
     {
       currentCmd = CMD_NONE;
       needRedraw = true;
@@ -871,6 +873,7 @@ void loop()
 
   // Apply queued web operations, then advance WiFi and time synchronization.
   needRedraw |= webTick();
+  needRedraw |= goldenTick();
   needRedraw |= netTickTime();
 
   // Update clock display

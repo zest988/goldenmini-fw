@@ -5,6 +5,7 @@
 #include "Storage.h"
 #include "AudioCapture.h"
 #include "Decoders.h"
+#include "CallInfo.h"
 #include "PageRx.h"
 
 #include <mutex>
@@ -259,6 +260,7 @@ static bool rxApply(const String &cmd)
   }
   if(key == "time") { rxSetTime(arg); return true; }
   if(key == "dec") { decoderSetMode(arg.c_str()); return true; }
+  if(key == "loc") { setMyLocator(arg.c_str()); return true; }
   return false;
 }
 

@@ -1,0 +1,631 @@
+#include <Arduino.h>
+#include "GoldenUI.h"
+#include "Common.h"
+#include "Themes.h"
+#include "Menu.h"
+#include "Draw.h"
+#include "Utils.h"
+#include "Storage.h"
+#include "Decoders.h"
+#include "CallInfo.h"
+#include "ScreenSpectrum.h"
+#include "AudioCapture.h"
+
+#include <time.h>
+
+static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
+{
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+
+// Palette sampled from the GOLDENRADIO screens
+static constexpr uint16_t G_BG      = GC(  0,  42, 140);
+static constexpr uint16_t G_BAR     = GC(  6,  30,  96);
+static constexpr uint16_t G_TABLE   = GC(  6,  18,  52);
+static constexpr uint16_t G_CHIP    = GC( 24,  96, 190);
+static constexpr uint16_t G_EDGE    = GC(110, 230, 255);
+static constexpr uint16_t G_WHITE   = GC(240, 250, 255);
+static constexpr uint16_t G_YELLOW  = GC(255, 218,  60);
+static constexpr uint16_t G_ORANGE  = GC(244, 142,  28);
+static constexpr uint16_t G_GREEN   = GC( 70, 235,  70);
+static constexpr uint16_t G_CYAN    = GC( 70, 225, 225);
+static constexpr uint16_t G_DIM     = GC(130, 170, 205);
+static constexpr uint16_t G_HDRROW  = GC( 70,  96, 120);
+static constexpr uint16_t G_RED     = GC(255,  80,  70);
+static constexpr uint16_t G_SMEMPTY = GC( 40,  70, 120);
+
+static int wrapIdx(int v, int enc, int lo, int hi)
+{
+  int n = hi - lo + 1;
+  return lo + (((v - lo + enc) % n) + n) % n;
+}
+
+//
+// Shared pieces
+//
+static void text(const char *s, int x, int y, uint16_t color, const lgfx::IFont *font, uint8_t datum = TL_DATUM)
+{
+  spr.setFont(font);
+  spr.setTextDatum(datum);
+  spr.setTextColor(color);
+  spr.drawString(s, x, y);
+}
+
+static void hintItem(int x, const char *icon, const char *label, uint16_t iconColor)
+{
+  // Small round "button" glyph followed by the action label
+  int cy = 161;
+  if(!strcmp(icon, "push"))
+  {
+    spr.drawCircle(x + 6, cy, 6, iconColor);
+    spr.fillCircle(x + 6, cy, 3, iconColor);
+  }
+  else if(!strcmp(icon, "hold"))
+  {
+    spr.drawCircle(x + 6, cy, 6, iconColor);
+    spr.fillCircle(x + 4, cy, 2, iconColor);
+    spr.fillCircle(x + 8, cy, 2, iconColor);
+  }
+  else
+  {
+    // Rotate arrows
+    spr.drawArc(x + 6, cy, 6, 4, 200, 340, iconColor);
+    spr.drawArc(x + 6, cy, 6, 4, 20, 160, iconColor);
+    spr.fillTriangle(x + 12, cy - 4, x + 12, cy + 1, x + 9, cy - 1, iconColor);
+    spr.fillTriangle(x, cy + 4, x, cy - 1, x + 3, cy + 1, iconColor);
+  }
+  text(label, x + 15, cy - 4, G_WHITE, FONT_DEFAULT);
+}
+
+static void hintBar(const char *push, const char *rotate, const char *hold)
+{
+  spr.fillRect(0, 152, 320, 18, G_BAR);
+  char vol[12];
+  snprintf(vol, sizeof(vol), "VOL %u", volume);
+  hintItem(4, "push", push, G_CYAN);
+  hintItem(86, "rot", rotate, G_YELLOW);
+  hintItem(170, "rot", vol, G_CYAN);
+  hintItem(242, "hold", hold, G_CYAN);
+}
+
+static void utcText(char *buf, size_t len, bool seconds)
+{
+  if(!clockAvailable()) { snprintf(buf, len, seconds ? "--:--:--" : "--:--"); return; }
+  time_t now = time(nullptr);
+  struct tm tm;
+  gmtime_r(&now, &tm);
+  if(seconds) snprintf(buf, len, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+  else snprintf(buf, len, "%02d:%02d", tm.tm_hour, tm.tm_min);
+}
+
+static int batteryPercent()
+{
+  float v = batteryMonitor();
+  if(v > 4.5f) return -1;                       // on USB power without a battery
+  int pct = (int)((v - 3.3f) / (4.15f - 3.3f) * 100.0f);
+  return constrain(pct, 0, 100);
+}
+
+static void freqText(char *buf, size_t len, char *unit)
+{
+  if(currentMode == FM)
+  {
+    snprintf(buf, len, "%lu.%02lu", (unsigned long)(currentFrequency / 1000000),
+             (unsigned long)(currentFrequency % 1000000 / 10000));
+    strcpy(unit, "MHz");
+  }
+  else if(currentMode == AM)
+  {
+    snprintf(buf, len, "%lu", (unsigned long)(currentFrequency / 1000));
+    strcpy(unit, "kHz");
+  }
+  else
+  {
+    snprintf(buf, len, "%lu.%02lu", (unsigned long)(currentFrequency / 1000),
+             (unsigned long)(currentFrequency % 1000 / 10));
+    strcpy(unit, "kHz");
+  }
+}
+
+//
+// Main screen
+//
+static void drawHeader()
+{
+  // Wordmark
+  spr.fillCircle(8, 8, 7, G_YELLOW);
+  spr.fillCircle(8, 8, 4, G_BG);
+  spr.fillRect(8, 6, 7, 3, G_BG);
+  text("Golden", 19, 1, G_WHITE, &lgfx::fonts::FreeSansBold9pt7b);
+  int w = spr.textWidth("Golden");
+  text("Mini", 19 + w + 1, 1, G_YELLOW, &lgfx::fonts::FreeSansBold9pt7b);
+
+  // Volume
+  int x = 170;
+  uint16_t vc = muteOn(MUTE_MAIN) ? G_RED : G_GREEN;
+  spr.fillRect(x, 5, 3, 6, vc);
+  spr.fillTriangle(x + 2, 8, x + 8, 2, x + 8, 14, vc);
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u", volume);
+  text(buf, x + 11, 4, G_WHITE, FONT_DEFAULT);
+
+  // Battery
+  x = 202;
+  int pct = batteryPercent();
+  spr.drawRect(x, 3, 18, 10, G_WHITE);
+  spr.fillRect(x + 18, 6, 2, 4, G_WHITE);
+  if(pct >= 0)
+  {
+    uint16_t bc = pct < 20 ? G_RED : pct < 50 ? G_YELLOW : G_GREEN;
+    spr.fillRect(x + 2, 5, 14 * pct / 100, 6, bc);
+    snprintf(buf, sizeof(buf), "%d%%", pct);
+    text(buf, x + 23, 4, pct < 20 ? G_RED : G_WHITE, FONT_DEFAULT);
+  }
+  else text("USB", x + 23, 4, G_WHITE, FONT_DEFAULT);
+
+  // UTC clock
+  utcText(buf, sizeof(buf), false);
+  text("UTC", 263, 4, G_DIM, FONT_DEFAULT);
+  text(buf, 318, 1, G_GREEN, FONT_SMALL, TR_DATUM);
+}
+
+static void drawSMeterGolden(int x, int y)
+{
+  // Scale 1 3 5 7 9 +20 above a segmented bar
+  static const char *marks[] = { "1", "3", "5", "7", "9", "+20" };
+  for(int i = 0; i < 6; i++)
+    text(marks[i], x + 14 + i * 20, y, G_WHITE, FONT_DEFAULT, TC_DATUM);
+  text("S", x, y + 11, G_WHITE, FONT_DEFAULT);
+  int strength = getStrength(rssi);         // 1..17
+  for(int i = 0; i < 15; i++)
+  {
+    uint16_t c = G_SMEMPTY;
+    if(i < strength - 1) c = i < 9 ? G_GREEN : G_YELLOW;
+    spr.fillRect(x + 9 + i * 8, y + 10, 7, 10, c);
+  }
+  // Pointer under the bar
+  int px = x + 9 + constrain(strength - 1, 0, 15) * 8;
+  spr.fillTriangle(px - 3, y + 26, px + 3, y + 26, px, y + 21, G_DIM);
+}
+
+static void drawChips(int y)
+{
+  char band[16], mod[12], step[16], bw[12], agc[14];
+  snprintf(band, sizeof(band), "BAND %s", getCurrentBand()->bandName);
+  snprintf(mod, sizeof(mod), "MOD %s", bandModeDesc[currentMode]);
+  snprintf(step, sizeof(step), "STEP %s", getCurrentStep()->desc);
+  snprintf(bw, sizeof(bw), "BW %s", getCurrentBandwidth()->desc);
+  if(!agcIdx && !agcNdx) snprintf(agc, sizeof(agc), "AGC AUTO");
+  else snprintf(agc, sizeof(agc), "ATT %d", agcNdx);
+  const char *chips[] = { band, mod, step, bw, agc, "SEEK" };
+  const uint16_t cmds[] = { CMD_BAND, CMD_MODE, CMD_STEP, CMD_BANDWIDTH, CMD_AGC, CMD_SEEK };
+
+  spr.setFont(FONT_DEFAULT);
+  int widths[6], total = 0;
+  for(int i = 0; i < 6; i++) { widths[i] = spr.textWidth(chips[i]) + 8; total += widths[i]; }
+  // Spread spare space evenly
+  int extra = (320 - total - 5) / 6;
+  int x = 0;
+  for(int i = 0; i < 6; i++)
+  {
+    int w = widths[i] + (extra > 0 ? extra : 0);
+    if(i == 5) w = 320 - x;
+    bool active = currentCmd == cmds[i];
+    spr.fillRect(x, y, w - 1, 15, active ? G_ORANGE : G_CHIP);
+    spr.drawRect(x, y, w - 1, 15, active ? G_YELLOW : G_EDGE);
+    text(chips[i], x + (w - 1) / 2, y + 4, active ? GC(20, 20, 20) : G_WHITE, FONT_DEFAULT, TC_DATUM);
+    x += w;
+  }
+}
+
+static void drawBandRange(int y)
+{
+  const Band *b = getCurrentBand();
+  char lo[12], hi[12];
+  if(currentMode == FM)
+  {
+    snprintf(lo, sizeof(lo), "%lu", (unsigned long)(b->minimumFreq / 1000000));
+    snprintf(hi, sizeof(hi), "%lu", (unsigned long)(b->maximumFreq / 1000000));
+  }
+  else
+  {
+    snprintf(lo, sizeof(lo), "%lu", (unsigned long)(b->minimumFreq / 1000));
+    snprintf(hi, sizeof(hi), "%lu", (unsigned long)(b->maximumFreq / 1000));
+  }
+  text(lo, 2, y, G_WHITE, FONT_DEFAULT);
+  text(hi, 318, y + 6, G_WHITE, FONT_DEFAULT, TR_DATUM);
+  int x0 = 40, x1 = 290;
+  spr.fillRect(x0, y + 3, x1 - x0, 3, GC(10, 140, 240));
+  uint32_t span = b->maximumFreq > b->minimumFreq ? b->maximumFreq - b->minimumFreq : 1;
+  int mx = x0 + (int)((uint64_t)(currentFrequency - b->minimumFreq) * (x1 - x0) / span);
+  spr.fillRect(mx - 1, y, 4, 9, G_YELLOW);
+}
+
+static void drawLatestDecode(int y)
+{
+  DecodeRow r;
+  if(decoderMode() == DEC_OFF || decoderRows(&r, 1) < 1) return;
+  char line[64];
+  snprintf(line, sizeof(line), "%s %+d %s", r.mode == DEC_WSPR ? "WSPR" : r.mode == DEC_FT4 ? "FT4" : "FT8", r.snr, r.msg);
+  spr.fillRect(0, y, 320, 11, G_TABLE);
+  text(line, 3, y + 2, G_YELLOW, FONT_DEFAULT);
+}
+
+void drawLayoutGolden()
+{
+  spr.fillSprite(G_BG);
+  drawHeader();
+
+  // Frequency
+  char f[16], unit[4];
+  freqText(f, sizeof(f), unit);
+  uint16_t fc = currentCmd == CMD_FREQ ? G_YELLOW : G_WHITE;
+  text(f, 3, 18, fc, &lgfx::fonts::FreeSansBold18pt7b);
+  int fw = spr.textWidth(f);
+  text(unit, 3 + fw + 3, 32, G_WHITE, &lgfx::fonts::FreeSans9pt7b);
+  if(currentCmd == CMD_FREQ)
+    spr.fillRect(3, 46, fw, 2, G_YELLOW);
+
+  drawSMeterGolden(186, 17);
+  drawChips(51);
+  drawBandRange(70);
+
+  // Waterfall, or scan graphs while scanning
+  if(currentCmd == CMD_SCAN)
+    drawScanGraphs(currentFrequency);
+  else
+  {
+    int maxHz = currentMode == FM ? 6000 : currentMode == AM ? 5000 : 3000;
+    specDraw(0, 82, 320, 70, 18, maxHz);
+    if(!specEnabled())
+      text(audioStats().available ? "" : "No GPIO11 audio", 160, 112, G_DIM, FONT_DEFAULT, TC_DATUM);
+  }
+
+  // Station name / RDS over the spectrum
+  const char *station = getStationName();
+  if(station && *station && *station != (char)0xFF)
+    text(station, 316, 84, G_YELLOW, FONT_SMALL, TR_DATUM);
+  if(*getRadioText())
+    text(getRadioText(), 160, 128, G_YELLOW, FONT_DEFAULT, TC_DATUM);
+
+  drawLatestDecode(140);
+  drawStatus(STATUS_OFFSET_X, 118);
+
+  // ats-mini menus keep their sidebar, drawn over the left of the screen
+  if(currentCmd != CMD_NONE && currentCmd != CMD_TUNE && currentCmd != CMD_FREQ &&
+     currentCmd != CMD_SCAN)
+    drawSideBar(currentCmd, 0, 40);
+
+  // Knob/button hints
+  if(currentCmd == CMD_NONE || currentCmd == CMD_TUNE)
+    hintBar("MENU", getCurrentStep()->desc, "SLEEP");
+  else if(currentCmd == CMD_FREQ)
+    hintBar("NEXT", "DIGIT", "EXIT");
+  else
+    hintBar("OK", "SELECT", "EXIT");
+}
+
+//
+// Decoder picker and decoder table
+//
+struct HamBand { const char *name; uint32_t lo, hi; uint32_t ft8, ft4, wspr; };
+static const HamBand HAM[] =
+{
+  { "160",  1800000,  2000000,  1840000,  1840000,  1836600 },
+  { "80",   3500000,  4000000,  3573000,  3575000,  3568600 },
+  { "60",   5300000,  5410000,  5357000,  5357000,  5287200 },
+  { "40",   7000000,  7300000,  7074000,  7047500,  7038600 },
+  { "30",  10100000, 10150000, 10136000, 10140000, 10138700 },
+  { "20",  14000000, 14350000, 14074000, 14080000, 14095600 },
+  { "17",  18068000, 18168000, 18100000, 18104000, 18104600 },
+  { "15",  21000000, 21450000, 21074000, 21140000, 21094600 },
+  { "12",  24890000, 24990000, 24915000, 24919000, 24924600 },
+  { "10",  28000000, 29700000, 28074000, 28180000, 28124600 },
+};
+static constexpr int HAM_COUNT = sizeof(HAM) / sizeof(HAM[0]);
+
+enum Focus { F_LIST, F_BAND, F_MODE };
+static Focus focus = F_LIST;
+static int pickIdx = 0;          // picker tile, and pending mode in F_MODE
+static int bandSel = 3;          // pending band in F_BAND
+static int scroll = 0;
+
+static const char *const PICK_NAMES[] = { "FT8", "FT4", "WSPR", "OFF" };
+static const char *const PICK_DESC[] = { "FT8 - weak signals, 15 s", "FT4 - faster, 7.5 s",
+                                         "WSPR - beacons, 2 min", "Stop the decoder" };
+
+static int currentHamBand()
+{
+  for(int i = 0; i < HAM_COUNT; i++)
+    if(currentFrequency >= HAM[i].lo && currentFrequency <= HAM[i].hi) return i;
+  return -1;
+}
+
+static uint32_t presetFor(int band, int mode)
+{
+  const HamBand &b = HAM[band];
+  return mode == DEC_FT4 ? b.ft4 : mode == DEC_WSPR ? b.wspr : b.ft8;
+}
+
+static void splash(const char *title)
+{
+  spr.fillSprite(TFT_BLACK);
+  text(title, 160, 70, G_YELLOW, &lgfx::fonts::FreeSansBold12pt7b, MC_DATUM);
+  text("please wait...", 160, 98, G_YELLOW, FONT_DEFAULT, MC_DATUM);
+  spr.pushSprite(0, 0);
+}
+
+static void startDecoder(int mode, int band)
+{
+  char title[24];
+  snprintf(title, sizeof(title), "STARTING %s", PICK_NAMES[mode - 1]);
+  splash(title);
+  if(band < 0) band = currentHamBand();
+  if(band < 0) band = 3;   // 40 m
+  setVfoFrequency(vfoIdx, presetFor(band, mode), USB);
+  decoderSetMode(mode == DEC_FT8 ? "ft8" : mode == DEC_FT4 ? "ft4" : "wspr");
+  scroll = 0;
+  focus = F_LIST;
+  currentCmd = CMD_DECODE;
+}
+
+void decoderScreenOpen()
+{
+  if(decoderMode() != DEC_OFF) { currentCmd = CMD_DECODE; focus = F_LIST; return; }
+  pickIdx = 0;
+  currentCmd = CMD_DECPICK;
+}
+
+static void drawTileIcon(int x, int y, int kind, uint16_t c)
+{
+  // Simple glyphs: tone bars for FT8/FT4, a beacon for WSPR, a square for OFF
+  if(kind == 3) { spr.fillRect(x + 12, y + 8, 16, 16, c); return; }
+  if(kind == 2)
+  {
+    spr.fillTriangle(x + 20, y + 4, x + 12, y + 28, x + 28, y + 28, c);
+    spr.drawArc(x + 20, y + 8, 10, 8, 200, 340, c);
+    return;
+  }
+  int bars = kind == 0 ? 8 : 4;
+  for(int i = 0; i < bars; i++)
+  {
+    int h = 6 + ((i * 7 + kind * 3) % 5) * 4;
+    spr.fillRect(x + 4 + i * (32 / bars), y + 28 - h, 32 / bars - 2, h, c);
+  }
+}
+
+static void drawPicker()
+{
+  spr.fillSprite(G_BG);
+  text(PICK_DESC[pickIdx], 6, 6, G_YELLOW, FONT_SMALL);
+  for(int i = 0; i < 4; i++)
+  {
+    int x = 10 + i * 76, y = 34;
+    bool sel = i == pickIdx;
+    spr.fillRoundRect(x, y, 70, 82, 8, sel ? G_ORANGE : GC(40, 170, 230));
+    spr.drawRoundRect(x, y, 70, 82, 8, sel ? G_YELLOW : G_EDGE);
+    spr.fillRoundRect(x + 13, y + 8, 44, 40, 6, sel ? GC(255, 190, 90) : GC(90, 210, 250));
+    drawTileIcon(x + 15, y + 12, i, sel ? GC(120, 50, 0) : GC(0, 70, 140));
+    text(PICK_NAMES[i], x + 35, y + 60, sel ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, TC_DATUM);
+  }
+  if(!clockAvailable())
+    text("Clock not set: connect Wi-Fi or open /rx on your phone", 160, 128, G_YELLOW, FONT_DEFAULT, TC_DATUM);
+  hintBar("START", "SELECT", "BACK");
+}
+
+static uint16_t messageColor(const char *msg)
+{
+  if(!strncmp(msg, "CQ ", 3)) return G_CYAN;
+  size_t n = strlen(msg);
+  if((n >= 2 && !strcmp(msg + n - 2, "73")) || strstr(msg, "RR73")) return G_GREEN;
+  return G_YELLOW;
+}
+
+static void drawTable()
+{
+  int mode = decoderMode();
+  spr.fillSprite(G_TABLE);
+
+  // Header line: mode, dial, message count, UTC
+  spr.fillRect(0, 0, 320, 16, G_BAR);
+  const char *mname = mode == DEC_FT4 ? "FT4" : mode == DEC_WSPR ? "WSPR" : "FT8";
+  if(focus == F_MODE)
+  {
+    spr.fillRect(0, 0, 34, 15, G_ORANGE);
+    text(PICK_NAMES[pickIdx], 17, 4, GC(30, 20, 0), FONT_DEFAULT, TC_DATUM);
+  }
+  else text(mname, 3, 1, G_YELLOW, FONT_SMALL);
+  char f[16], unit[4], buf[40];
+  freqText(f, sizeof(f), unit);
+  snprintf(buf, sizeof(buf), "%s %s", f, bandModeDesc[currentMode]);
+  text(buf, 40, 1, G_WHITE, FONT_SMALL);
+  int last = decoderLastCount();
+  if(decoderBusy()) snprintf(buf, sizeof(buf), "DECODING");
+  else if(last >= 0) snprintf(buf, sizeof(buf), "+%d MSG", last);
+  else buf[0] = 0;
+  text(buf, 160, 1, G_YELLOW, FONT_SMALL);
+  utcText(buf, sizeof(buf), true);
+  text(buf, 318, 1, clockAvailable() ? G_GREEN : G_RED, FONT_SMALL, TR_DATUM);
+  // Slot progress
+  spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
+
+  // Band tiles
+  int cur = currentHamBand();
+  for(int i = 0; i < HAM_COUNT; i++)
+  {
+    int x = i * 32, y = 18;
+    bool isCur = i == cur, isSel = focus == F_BAND && i == bandSel;
+    spr.fillRect(x + 1, y, 30, 16, isCur ? G_ORANGE : G_CHIP);
+    spr.drawRect(x + 1, y, 30, 16, isSel ? G_YELLOW : G_EDGE);
+    if(isSel) spr.drawRect(x + 2, y + 1, 28, 14, G_YELLOW);
+    text(HAM[i].name, x + 16, y + 4, isCur ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
+  }
+
+  // Thin waterfall strip of the audio passband
+  specDraw(0, 36, 320, 10, 0, 3000);
+
+  // Column headings
+  spr.fillRect(0, 48, 320, 10, G_HDRROW);
+  text("dB", 14, 49, G_WHITE, FONT_DEFAULT, TR_DATUM);
+  text("Hz", 44, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  text("MESSAGES", 50, 49, G_WHITE, FONT_DEFAULT);
+  text("COUNTRY", 186, 49, G_CYAN, FONT_DEFAULT);
+  text("km", 282, 49, G_WHITE, FONT_DEFAULT, TR_DATUM);
+  text("AZ", 316, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+
+  static DecodeRow rows[48];
+  int n = decoderRows(rows, 48);
+  if(scroll > n - 1) scroll = n > 0 ? n - 1 : 0;
+
+  // Remember grids seen in this list so later messages can show distance too
+  struct { char call[13]; char grid[7]; } seen[48];
+  int nseen = 0;
+  for(int i = n - 1; i >= 0; i--)
+  {
+    char call[13], grid[7];
+    messageStation(rows[i].msg, call, grid);
+    if(call[0] && grid[0] && nseen < 48)
+    {
+      strcpy(seen[nseen].call, call);
+      strcpy(seen[nseen].grid, grid);
+      nseen++;
+    }
+  }
+
+  const char *me = myLocator();
+  for(int r = 0; r < 8 && scroll + r < n; r++)
+  {
+    const DecodeRow &d = rows[scroll + r];
+    int y = 60 + r * 11;
+    char tmp[40];
+    snprintf(tmp, sizeof(tmp), "%d", d.snr);
+    text(tmp, 14, y, G_WHITE, FONT_DEFAULT, TR_DATUM);
+    snprintf(tmp, sizeof(tmp), "%u", d.df);
+    text(tmp, 44, y, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+    snprintf(tmp, sizeof(tmp), "%.22s", d.msg);
+    text(tmp, 50, y, messageColor(d.msg), FONT_DEFAULT);
+
+    char call[13], grid[7];
+    messageStation(d.msg, call, grid);
+    if(call[0] && !grid[0])
+      for(int k = 0; k < nseen; k++) if(!strcmp(seen[k].call, call)) { strcpy(grid, seen[k].grid); break; }
+    const char *country = call[0] ? callCountry(call) : "";
+    text(country, 186, y, G_WHITE, FONT_DEFAULT);
+    int km, az;
+    if(*me && grid[0] && gridDistance(me, grid, &km, &az))
+    {
+      snprintf(tmp, sizeof(tmp), "%d", km);
+      text(tmp, 282, y, G_WHITE, FONT_DEFAULT, TR_DATUM);
+      snprintf(tmp, sizeof(tmp), "%d", az);
+      text(tmp, 312, y, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+      spr.drawCircle(315, y + 1, 1, G_YELLOW);
+    }
+  }
+  if(!n)
+  {
+    const char *msg = !clockAvailable() ? "Clock not set: connect Wi-Fi or open /rx on your phone"
+                    : !audioStats().available ? "GPIO11 audio input not available"
+                    : "Listening... decodes appear at the end of each slot";
+    text(msg, 160, 96, G_DIM, FONT_DEFAULT, TC_DATUM);
+  }
+  if(!*me && n)
+    text("Set your locator in /rx for km/AZ", 316, 140, G_DIM, FONT_DEFAULT, TR_DATUM);
+
+  // Scroll bar
+  if(n > 8)
+  {
+    int h = 88 * 8 / n, y = 60 + (88 - h) * scroll / (n - 8 > 0 ? n - 8 : 1);
+    spr.fillRect(318, y, 2, h, G_DIM);
+  }
+
+  switch(focus)
+  {
+    case F_LIST: hintBar("BAND", "SCROLL", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "BAND", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+  }
+}
+
+void drawDecoderScreen()
+{
+  if(currentCmd == CMD_DECPICK) drawPicker();
+  else drawTable();
+}
+
+bool decoderScreenRotate(uint16_t cmd, int16_t enc)
+{
+  if(cmd == CMD_DECPICK)
+  {
+    pickIdx = wrapIdx(pickIdx, enc, 0, 3);
+    return true;
+  }
+  switch(focus)
+  {
+    case F_LIST:
+      scroll = constrain(scroll + enc, 0, 47);
+      break;
+    case F_BAND:
+      bandSel = wrapIdx(bandSel, enc, 0, HAM_COUNT - 1);
+      break;
+    case F_MODE:
+      pickIdx = wrapIdx(pickIdx, enc, 0, 3);
+      break;
+  }
+  return true;
+}
+
+bool decoderScreenClick(uint16_t cmd, bool shortPress)
+{
+  // A longer press leaves to the main screen; the decoder keeps running
+  if(shortPress)
+  {
+    currentCmd = CMD_NONE;
+    return true;
+  }
+  if(cmd == CMD_DECPICK)
+  {
+    if(pickIdx == 3) { decoderSetMode("off"); currentCmd = CMD_NONE; }
+    else startDecoder(pickIdx + 1, -1);
+    return true;
+  }
+  switch(focus)
+  {
+    case F_LIST:
+      bandSel = currentHamBand() >= 0 ? currentHamBand() : 3;
+      focus = F_BAND;
+      break;
+    case F_BAND:
+      if(bandSel != currentHamBand()) startDecoder(decoderMode(), bandSel);
+      pickIdx = decoderMode() - 1;
+      focus = F_MODE;
+      break;
+    case F_MODE:
+      if(pickIdx == 3) { decoderSetMode("off"); currentCmd = CMD_NONE; }
+      else if(pickIdx + 1 != decoderMode()) startDecoder(pickIdx + 1, -1);
+      focus = F_LIST;
+      break;
+  }
+  return true;
+}
+
+bool goldenTick()
+{
+  bool want = !sleepOn() && currentCmd != CMD_SCAN &&
+              (uiLayoutIdx == UI_GOLDEN || currentCmd == CMD_DECODE);
+  specEnable(want);
+  bool redraw = specTick() && (currentCmd != CMD_DECPICK);
+
+  // Decoder table: refresh on new results and once a second for clock/progress
+  if(currentCmd == CMD_DECODE)
+  {
+    static uint32_t lastSeq = 0, lastMs = 0;
+    uint32_t s = decoderSeq();
+    if(s != lastSeq || millis() - lastMs > 1000) { lastSeq = s; lastMs = millis(); redraw = true; }
+  }
+  else if(uiLayoutIdx == UI_GOLDEN && decoderMode() != DEC_OFF)
+  {
+    static uint32_t lastSeq = 0;
+    if(decoderSeq() != lastSeq) { lastSeq = decoderSeq(); redraw = true; }
+  }
+  return redraw;
+}

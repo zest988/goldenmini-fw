@@ -16,4 +16,19 @@ int decoderMode();
 // JSON array with the most recent decodes, newest last.
 String decoderHistoryJson();
 
+// Recent decodes for the radio's own screen
+struct DecodeRow
+{
+  char ts[7];        // hhmmss UTC of the slot
+  uint8_t mode;      // DEC_FT8 / DEC_FT4 / DEC_WSPR
+  int8_t snr;
+  uint16_t df;       // audio Hz
+  char msg[36];
+};
+int decoderRows(DecodeRow *out, int max);   // newest first
+uint32_t decoderSeq();                       // changes when rows or slot state change
+int decoderProgress();                       // 0..100 of the current slot
+int decoderLastCount();                      // decodes in the last slot, -1 if none yet
+bool decoderBusy();
+
 #endif

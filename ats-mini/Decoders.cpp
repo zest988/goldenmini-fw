@@ -33,6 +33,34 @@ static std::deque<String> outbox;            // messages waiting for broadcast
 static std::deque<String> history;           // recent decodes for page reloads
 static constexpr size_t HISTORY_MAX = 80;
 
+static DecodeRow rows[48];
+static int rowCount = 0, rowHead = 0;
+static std::atomic<uint32_t> seq{0};
+
+static void addRow(int m, const String &ts, int snr, int df, const char *msg)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  DecodeRow &r = rows[rowHead];
+  strncpy(r.ts, ts.c_str(), sizeof(r.ts) - 1); r.ts[sizeof(r.ts) - 1] = 0;
+  r.mode = m;
+  r.snr = constrain(snr, -60, 60);
+  r.df = constrain(df, 0, 6000);
+  strncpy(r.msg, msg, sizeof(r.msg) - 1); r.msg[sizeof(r.msg) - 1] = 0;
+  rowHead = (rowHead + 1) % 48;
+  if(rowCount < 48) rowCount++;
+  seq++;
+}
+
+int decoderRows(DecodeRow *out, int max)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  int n = rowCount < max ? rowCount : max;
+  for(int i = 0; i < n; i++) out[i] = rows[(rowHead - 1 - i + 48) % 48];
+  return n;
+}
+
+uint32_t decoderSeq() { return seq.load(); }
+
 static volatile bool busy = false;
 static volatile int lastCount = -1;
 static volatile int64_t lastSlotEpoch = 0;
@@ -221,6 +249,7 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
     j += ",\"msg\":\""; jsonEscape(j, text);
     j += "\"}";
     publish(j, true);
+    addRow(m, ts, (int)lrintf(snr), (int)lrintf(df), text);
   }
   hashtableCleanup(10);
   free(candidates);
@@ -248,6 +277,7 @@ static int decodeWsprSlot(const int16_t *audio, uint32_t n, int64_t slotEpochUs,
     j += ",\"msg\":\""; jsonEscape(j, s.message);
     j += "\"}";
     publish(j, true);
+    addRow(DEC_WSPR, ts, (int)lrintf(s.snr), (int)lrintf(s.freq), s.message);
   }
   return found;
 }
@@ -335,10 +365,12 @@ static void decodeLoop(void *)
     if(spoiled) continue;
 
     busy = true;
+    seq++;
     int n = (m == DEC_WSPR) ? decodeWsprSlot(buffer, need, slot, dialHz)
                             : decodeFtx(m, buffer, need, slot, dialHz);
     busy = false;
     lastCount = n;
+    seq++;
 
     String done = "{\"t\":\"slot\",\"p\":\"";
     done += modeName(m);
@@ -377,6 +409,9 @@ void decoderSetMode(const char *name)
 }
 
 int decoderMode() { return activeMode; }
+int decoderProgress() { return slotProgress; }
+int decoderLastCount() { return lastCount; }
+bool decoderBusy() { return busy; }
 
 bool decoderTick()
 {

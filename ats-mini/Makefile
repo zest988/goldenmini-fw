@@ -24,7 +24,7 @@ HEADERS = \
 	Utils.h Button.h EIBI.h Remote.h RemoteAdhoc.h RemoteKenwood.h RemoteFmDx.h Screenshot.h UsbMode.h BleMode.h TcpMode.h BlePeripheral.h \
 	BleUartPeripheral.h BleCentral.h BleHidCentral.h \
 	SI4735-fixed.h patch_init.h PatchParser.h Patches.h Splash.h Ota.h Web.h \
-	AudioCapture.h RxWeb.h Decoders.h Wspr.h \
+	AudioCapture.h RxWeb.h Decoders.h Wspr.h CallInfo.h ScreenSpectrum.h GoldenUI.h \
 	$(wildcard Page*.h)
 
 SRC = \
@@ -35,7 +35,7 @@ SRC = \
 	BlePeripheral.cpp BleUartPeripheral.cpp \
 	BleCentral.cpp BleHidCentral.cpp \
 	Layout-Default.cpp Layout-SMeter.cpp \
-	AudioCapture.cpp RxWeb.cpp Decoders.cpp Wspr.cpp
+	AudioCapture.cpp RxWeb.cpp Decoders.cpp Wspr.cpp CallInfo.cpp ScreenSpectrum.cpp GoldenUI.cpp
 
 all: build
 

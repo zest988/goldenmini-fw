@@ -5,6 +5,54 @@
 ColorTheme theme[] =
 {
   {
+    "Golden",
+    0x0151, // bg
+    0xF7DF, // text
+    0x8559, // text_muted
+    0xFA88, // text_warn
+    0x8559, // smeter_icon
+    0x4748, // smeter_bar
+    0xFEC7, // smeter_bar_plus
+    0x2A2F, // smeter_bar_empty
+    0xF463, // save_icon
+    0x8559, // stereo_icon
+    0xFA88, // rf_icon
+    0x4748, // rf_icon_conn
+    0xF7DF, // batt_voltage
+    0xF7DF, // batt_border
+    0x4748, // batt_full
+    0xFA88, // batt_low
+    0x0151, // batt_charge
+    0xFEC7, // batt_icon
+    0xFEC7, // band_text
+    0xF7DF, // mode_text
+    0x6F3F, // mode_border
+    0x1B17, // box_bg
+    0x6F3F, // box_border
+    0xF7DF, // box_text
+    0xFA88, // box_off_bg
+    0xF7DF, // box_off_text
+    0x00EC, // menu_bg
+    0x6F3F, // menu_border
+    0xFEC7, // menu_hdr
+    0xF7DF, // menu_item
+    0xF463, // menu_hl_bg
+    0x10A2, // menu_hl_text
+    0xF7DF, // menu_param
+    0xF7DF, // freq_text
+    0x8559, // funit_text
+    0xFEC7, // freq_hl
+    0xF463, // freq_hl_sel
+    0xFEC7, // rds_text
+    0xF7DF, // scale_text
+    0xFEC7, // scale_pointer
+    0x6F3F, // scale_line
+    0x8559, // scan_grid
+    0x471C, // scan_snr
+    0x4748, // scan_rssi
+  },
+
+  {
     "Default",
     0x0000, // bg
     0xFFFF, // text

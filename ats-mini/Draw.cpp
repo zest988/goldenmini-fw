@@ -1,3 +1,4 @@
+#include "GoldenUI.h"
 #include "Common.h"
 #include "Themes.h"
 #include "Storage.h"
@@ -458,10 +459,21 @@ void drawScreen()
     return;
   }
 
+  // Full-screen decoder views
+  if(currentCmd == CMD_DECODE || currentCmd == CMD_DECPICK)
+  {
+    drawDecoderScreen();
+    spr.pushSprite(0, 0);
+    return;
+  }
+
   switch(uiLayoutIdx)
   {
     case UI_SMETER:
       drawLayoutSmeter();
+      break;
+    case UI_GOLDEN:
+      drawLayoutGolden();
       break;
     default:
       drawLayoutDefault();

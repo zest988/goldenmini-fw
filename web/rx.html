@@ -130,7 +130,7 @@ function send(s){if(ws&&ws.readyState===1)ws.send(s)}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
   ws.binaryType='arraybuffer';
-  ws.onopen=()=>{wsOk=true;$('conn').textContent='connected';$('conn').className='ok';syncClock();if(player.running)send('audio 1');fetchHistory()};
+  ws.onopen=()=>{wsOk=true;$('conn').textContent='connected';$('conn').className='ok';syncClock();if(store('myloc'))send('loc '+store('myloc'));if(player.running)send('audio 1');fetchHistory()};
   ws.onclose=()=>{wsOk=false;$('conn').textContent='offline';$('conn').className='';setTimeout(connect,1500)};
   ws.onerror=()=>ws.close();
   ws.onmessage=ev=>{
@@ -263,7 +263,7 @@ const decs=[];const PRESETS={ft8:[1840,3573,5357,7074,10136,14074,18100,21074,24
   s.onchange=()=>{const[m,k]=s.value.split(':');if(!m)return;send('f '+Math.round(k*1000)+' USB');send('dec '+m);s.value=''}})();
 document.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{if(b.dataset.dec!=='off'&&(!st||!/SB$/.test(st.m)))send('m USB');syncClock();send('dec '+b.dataset.dec)});
 $('myloc').value=store('myloc')||'';$('mycall').value=store('mycall')||'';
-$('myloc').onchange=e=>{store('myloc',e.target.value.toUpperCase());renderDecodes()};$('mycall').onchange=e=>{store('mycall',e.target.value.toUpperCase());renderDecodes()};
+$('myloc').onchange=e=>{const v=e.target.value.toUpperCase();store('myloc',v);send('loc '+v);renderDecodes()};$('mycall').onchange=e=>{store('mycall',e.target.value.toUpperCase());renderDecodes()};
 $('clearDec').onclick=()=>{decs.length=0;renderDecodes()};
 function grid2ll(g){if(!/^[A-R]{2}[0-9]{2}([A-X]{2})?$/i.test(g))return null;g=g.toUpperCase();
   let lon=(g.charCodeAt(0)-65)*20-180+(+g[2])*2,lat=(g.charCodeAt(1)-65)*10-90+(+g[3]);
