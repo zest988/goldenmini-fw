@@ -202,7 +202,7 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
   cfg.freq_osr = 2;
   cfg.protocol = m == DEC_FT4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8;
   monitor_init(&mon, &cfg);
-  if(!mon.wf.mag) { monitor_free(&mon); return -1; }
+  if(!mon.wf.mag || !mon.fft_in || !mon.fft_out) { monitor_free(&mon); return -1; }
 
   float *frame = (float *)malloc(mon.block_size * sizeof(float));
   if(!frame) { monitor_free(&mon); return -1; }
@@ -506,7 +506,7 @@ void decoderSetMode(const char *name)
   requestedMode = m;
 
   if(m != DEC_OFF && !decodeTask)
-    xTaskCreatePinnedToCore(decodeLoop, "decoder", 16384, nullptr, 1, &decodeTask, 0);
+    xTaskCreatePinnedToCore(decodeLoop, "decoder", 20480, nullptr, 1, &decodeTask, 0);
 }
 
 int decoderMode() { return activeMode; }
