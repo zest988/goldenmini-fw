@@ -233,8 +233,8 @@ static void drawBandRange(int y)
     snprintf(hi, sizeof(hi), "%lu", (unsigned long)(b->maximumFreq / 1000));
   }
   text(lo, 2, y, G_WHITE, FONT_DEFAULT);
-  text(hi, 318, y + 6, G_WHITE, FONT_DEFAULT, TR_DATUM);
-  int x0 = 40, x1 = 290;
+  text(hi, 318, y, G_WHITE, FONT_DEFAULT, TR_DATUM);
+  int x0 = 34, x1 = 286;
   spr.fillRect(x0, y + 3, x1 - x0, 3, GC(10, 140, 240));
   uint32_t span = b->maximumFreq > b->minimumFreq ? b->maximumFreq - b->minimumFreq : 1;
   int mx = x0 + (int)((uint64_t)(currentFrequency - b->minimumFreq) * (x1 - x0) / span);

@@ -45,7 +45,7 @@ static void buildPalette()
   }
 }
 
-static bool setup()
+static bool specSetup()
 {
   if(fftCfg) return true;
   fftCfg = kiss_fftr_alloc(NFFT, 0, nullptr, nullptr);
@@ -63,7 +63,7 @@ void specEnable(bool on)
   if(on == enabled) return;
   if(on)
   {
-    if(!setup() || !audioCaptureAcquire()) return;
+    if(!specSetup() || !audioCaptureAcquire()) return;
     readPos = audioWritePos();
     enabled = true;
   }
