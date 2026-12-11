@@ -284,20 +284,6 @@ bool rxWebTick()
     }
   }
 
-  // Audio capture and decoding need the full CPU clock; drop back to the
-  // power-saving default when nothing uses GPIO11 audio.
-  static uint32_t savedCpuMhz = 0;
-  if(audioCaptureRunning() && !savedCpuMhz && getCpuFrequencyMhz() < 240)
-  {
-    savedCpuMhz = getCpuFrequencyMhz();
-    setCpuFrequencyMhz(240);
-  }
-  else if(!audioCaptureRunning() && savedCpuMhz)
-  {
-    setCpuFrequencyMhz(savedCpuMhz);
-    savedCpuMhz = 0;
-  }
-
   if(speakerOff && digitalRead(PIN_AMP_EN) == AMP_ENABLE_LEVEL)
     digitalWrite(PIN_AMP_EN, !AMP_ENABLE_LEVEL);
 

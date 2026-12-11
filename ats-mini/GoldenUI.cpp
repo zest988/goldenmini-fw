@@ -610,7 +610,21 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
 
 bool goldenTick()
 {
-  bool want = !sleepOn() && currentCmd != CMD_SCAN &&
+  // Safety net: if the UI loop stalls while the waterfall runs, turn the
+  // waterfall off so the knob and button always keep working.
+  static uint32_t lastCall = 0, slowCount = 0;
+  static bool waterfallBlocked = false;
+  uint32_t now = millis();
+  if(specEnabled() && lastCall && now - lastCall > 250) slowCount++;
+  else if(lastCall && now - lastCall < 100 && slowCount) slowCount--;
+  lastCall = now;
+  if(slowCount >= 8 && !waterfallBlocked)
+  {
+    waterfallBlocked = true;
+    statusShow("Waterfall off", "Radio was too busy");
+  }
+
+  bool want = !sleepOn() && !waterfallBlocked && currentCmd != CMD_SCAN &&
               (uiLayoutIdx == UI_GOLDEN || currentCmd == CMD_DECODE);
   specEnable(want);
   bool redraw = specTick() && (currentCmd != CMD_DECPICK);

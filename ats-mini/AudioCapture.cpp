@@ -126,6 +126,28 @@ static void samplerLoop(void *)
   }
 }
 
+// The timer interrupt lands on the core that installs it. Install it from a
+// short helper task on core 0 so neither the ISR nor the sampler task ever
+// competes with the UI loop on core 1.
+static gptimer_config_t timerCfg = {};
+static bool timerOk = false;
+static void installTimer(void *arg)
+{
+  TaskHandle_t caller = (TaskHandle_t)arg;
+  timerOk = gptimer_new_timer(&timerCfg, &timer) == ESP_OK;
+  if(timerOk)
+  {
+    gptimer_event_callbacks_t cbs = {};
+    cbs.on_alarm = onTimer;
+    timerOk = gptimer_register_event_callbacks(timer, &cbs, nullptr) == ESP_OK &&
+              gptimer_enable(timer) == ESP_OK;
+  }
+  xTaskNotifyGive(caller);
+  vTaskDelete(nullptr);
+}
+
+static uint32_t savedCpuMhz = 0;
+
 static bool audioSetup()
 {
   static bool ready = false;
@@ -146,21 +168,19 @@ static bool audioSetup()
   chanCfg.bitwidth = ADC_BITWIDTH_12;
   if(adc_oneshot_config_channel(adcHandle, adcChannel, &chanCfg) != ESP_OK) { available = false; return false; }
 
-  // Core 1 shares time with the Arduino loop (priority 1); Wi-Fi stays on core 0.
-  if(xTaskCreatePinnedToCore(samplerLoop, "audio-adc", 4096, nullptr, configMAX_PRIORITIES - 3,
-                             &samplerTask, 1) != pdPASS)
+  // Sampler on core 0 below Wi-Fi (23) and lwIP (18); the UI loop keeps core 1.
+  if(xTaskCreatePinnedToCore(samplerLoop, "audio-adc", 4096, nullptr, 10, &samplerTask, 0) != pdPASS)
   { available = false; return false; }
   vTaskSuspend(samplerTask);
 
-  gptimer_config_t timerCfg = {};
   timerCfg.clk_src = GPTIMER_CLK_SRC_DEFAULT;
   timerCfg.direction = GPTIMER_COUNT_UP;
   timerCfg.resolution_hz = 1000000;
-  if(gptimer_new_timer(&timerCfg, &timer) != ESP_OK) { available = false; return false; }
-  gptimer_event_callbacks_t cbs = {};
-  cbs.on_alarm = onTimer;
-  gptimer_register_event_callbacks(timer, &cbs, nullptr);
-  gptimer_enable(timer);
+  ulTaskNotifyTake(pdTRUE, 0);
+  if(xTaskCreatePinnedToCore(installTimer, "audio-tmr", 3072, xTaskGetCurrentTaskHandle(), 5, nullptr, 0) != pdPASS)
+  { available = false; return false; }
+  ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+  if(!timerOk) { available = false; return false; }
   ready = true;
   return true;
 }
@@ -168,7 +188,18 @@ static bool audioSetup()
 bool audioCaptureAcquire()
 {
   if(users.fetch_add(1) > 0) return running.load();
-  if(!audioSetup()) { users--; return false; }
+  // Sampling 12 kHz needs the full clock; the radio idles at 80 MHz
+  if(getCpuFrequencyMhz() < 240)
+  {
+    savedCpuMhz = getCpuFrequencyMhz();
+    setCpuFrequencyMhz(240);
+  }
+  if(!audioSetup())
+  {
+    users--;
+    if(savedCpuMhz) { setCpuFrequencyMhz(savedCpuMhz); savedCpuMhz = 0; }
+    return false;
+  }
 
   // Continue the index clock: sample N is taken at startTimeUs + N/12000 s.
   gptimer_set_raw_count(timer, 0);
@@ -191,6 +222,7 @@ void audioCaptureRelease()
   running = false;
   if(timer) gptimer_stop(timer);
   if(samplerTask) xTaskNotifyGive(samplerTask);   // let it see the stop and suspend
+  if(savedCpuMhz) { setCpuFrequencyMhz(savedCpuMhz); savedCpuMhz = 0; }
 }
 
 bool audioCaptureRunning() { return running.load(); }

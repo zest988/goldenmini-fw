@@ -19,7 +19,7 @@ static float floorDb = -90, topDb = -40;
 static uint32_t lastRowMs = 0;
 
 static constexpr int NFFT = 512;
-static constexpr uint32_t ROW_MS = 90;
+static constexpr uint32_t ROW_MS = 150;   // redraw rate of the screen waterfall
 
 static uint16_t palette[64];
 
