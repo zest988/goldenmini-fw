@@ -5,3 +5,4 @@ Settings and Decoder menus as icon tiles, knob entry for your locator, and lists
 CW, RTTY, PSK31 and NAVTEX decoders on the radio's screen, with station presets (NAVTEX 518/490 kHz, DWD weather RTTY, ham bands).
 MAP screen on the radio and in /rx: decoded stations on a world map with zoom (1x to 5x) around your locator.
 Export the decode log from /rx as CSV (FT8/FT4/WSPR with country, km and bearing) and CW/RTTY/PSK31/NAVTEX text as a text file.
+SSTV on the radio: pictures in Martin M1/M2 and Scottie S1/S2 appear on the screen as they arrive, with presets for the usual SSTV frequencies; the last 6 pictures are kept under Settings > IMAGES and can be downloaded from /rx.

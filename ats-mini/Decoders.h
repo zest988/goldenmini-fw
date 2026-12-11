@@ -5,7 +5,8 @@
 
 // Digital mode decoders that run on the radio from the GPIO11 audio:
 // FT8 and FT4 (ft8_lib), and WSPR.
-enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX };
+enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV };
+// Streaming modes (no UTC slots): text decoders and SSTV
 static inline bool decoderIsText(int m) { return m >= DEC_CW; }
 
 // Main loop only.
@@ -53,6 +54,13 @@ void decoderLogClear();
 // Text decoder log (all received text with a header line per session)
 size_t decoderTextLogSize();
 size_t decoderTextLogRead(size_t offset, char *out, size_t max);
+
+// SSTV pictures kept in PSRAM (newest first, index 0)
+static constexpr int SSTV_W = 320, SSTV_H = 256, SSTV_SLOTS = 6;
+int sstvImageCount();
+bool sstvImageGet(int i, const uint16_t **pixels, char *info, size_t infoLen, int *lines);
+bool sstvReceiving();
+void sstvStatus(char *out, size_t max);
 void decoderTextInfo(char *out, size_t max);
 
 #endif

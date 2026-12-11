@@ -398,6 +398,60 @@ void rxWebInit(AsyncWebServer &server)
     request->send(200, "text/plain", "ok");
   });
 
+  // SSTV pictures received on the radio
+  server.on("/api/images", HTTP_GET, [](AsyncWebServerRequest *request) {
+    String s = "[";
+    for(int i = 0; i < sstvImageCount(); i++)
+    {
+      const uint16_t *px;
+      char info[48];
+      int lines = 0;
+      if(!sstvImageGet(i, &px, info, sizeof(info), &lines)) break;
+      if(i) s += ',';
+      s += "{\"i\":"; s += i; s += ",\"lines\":"; s += lines; s += ",\"info\":\""; s += info; s += "\"}";
+    }
+    s += ']';
+    request->send(200, "application/json", s);
+  });
+
+  // One picture as a 24-bit BMP: /api/image.bmp?i=0 (0 = newest)
+  server.on("/api/image.bmp", HTTP_GET, [](AsyncWebServerRequest *request) {
+    int i = request->hasParam("i") ? request->getParam("i")->value().toInt() : 0;
+    const uint16_t *px;
+    int lines = 0;
+    if(!sstvImageGet(i, &px, nullptr, 0, &lines)) return request->send(404, "text/plain", "No such picture");
+    static constexpr uint32_t ROW = SSTV_W * 3, DATA = ROW * SSTV_H, TOTAL = 54 + DATA;
+    uint8_t hdr[54] = { 'B', 'M' };
+    uint32_t v;
+    v = TOTAL; memcpy(hdr + 2, &v, 4);
+    v = 54; memcpy(hdr + 10, &v, 4);
+    v = 40; memcpy(hdr + 14, &v, 4);
+    int32_t w = SSTV_W, h = SSTV_H; memcpy(hdr + 18, &w, 4); memcpy(hdr + 22, &h, 4);
+    hdr[26] = 1; hdr[28] = 24;
+    v = DATA; memcpy(hdr + 34, &v, 4);
+    AsyncWebServerResponse *response = request->beginResponse("image/bmp", TOTAL,
+      [hdr, i](uint8_t *buffer, size_t maxLen, size_t index) mutable -> size_t {
+        const uint16_t *p;
+        int ln;
+        if(!sstvImageGet(i, &p, nullptr, 0, &ln)) return 0;
+        size_t out = 0;
+        while(out < maxLen && index + out < TOTAL)
+        {
+          size_t pos = index + out;
+          if(pos < 54) { buffer[out++] = hdr[pos]; continue; }
+          size_t d = pos - 54;
+          int row = SSTV_H - 1 - (int)(d / ROW);        // BMP rows go bottom-up
+          int col = (d % ROW) / 3, ch = (d % ROW) % 3;    // B, G, R
+          uint16_t c = p[row * SSTV_W + col];
+          uint8_t val = ch == 0 ? (c & 0x1F) << 3 : ch == 1 ? ((c >> 5) & 0x3F) << 2 : (c >> 11) << 3;
+          buffer[out++] = val;
+        }
+        return out;
+      });
+    response->addHeader("Cache-Control", "no-cache");
+    request->send(response);
+  });
+
   // World land mask for the map (0.5 degree cells, 720 x 360 bits)
   server.on("/api/land.bin", HTTP_GET, [](AsyncWebServerRequest *request) {
     AsyncWebServerResponse *response = request->beginResponse(200, "application/octet-stream", LAND_BITS, sizeof(LAND_BITS));

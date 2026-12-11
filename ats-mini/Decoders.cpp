@@ -7,6 +7,7 @@
 #include "RxWeb.h"
 #include "Wspr.h"
 #include "TextDecoders.h"
+#include "SstvDecoder.h"
 #include "src/ft8/monitor.h"
 #include "src/ft8/decode.h"
 #include "src/ft8/message.h"
@@ -120,6 +121,7 @@ static const char *modeName(int m)
     case DEC_RTTY: return "RTTY";
     case DEC_PSK31: return "PSK31";
     case DEC_NAVTEX: return "NAVTEX";
+    case DEC_SSTV: return "SSTV";
     default: return "OFF";
   }
 }
@@ -427,8 +429,120 @@ void decoderTextInfo(char *out, size_t max)
   out[max - 1] = 0;
 }
 
+//
+// SSTV pictures
+//
+static uint16_t *images[SSTV_SLOTS];
+static char imageInfo[SSTV_SLOTS][48];
+static int imageLines[SSTV_SLOTS];
+static int imageCount = 0, imageHead = 0, imageCur = -1;
+static bool sstvActive = false;
+static char sstvState[48] = "";
+
+static void sstvStart(const char *name, void *)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  int slot = imageHead;
+  if(!images[slot])
+    images[slot] = (uint16_t *)heap_caps_malloc(SSTV_W * SSTV_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!images[slot]) return;
+  memset(images[slot], 0, SSTV_W * SSTV_H * 2);
+  time_t now = time(nullptr);
+  struct tm tm;
+  gmtime_r(&now, &tm);
+  snprintf(imageInfo[slot], sizeof(imageInfo[slot]), "%s  %04d-%02d-%02d %02d:%02d UTC  %lu kHz", name,
+           tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
+           (unsigned long)(currentFrequency / 1000));
+  imageLines[slot] = 0;
+  imageCur = slot;
+  imageHead = (imageHead + 1) % SSTV_SLOTS;
+  if(imageCount < SSTV_SLOTS) imageCount++;
+  sstvActive = true;
+  snprintf(sstvState, sizeof(sstvState), "%s", name);
+  seq++;
+}
+
+static void sstvLine(int line, const uint16_t *px, void *)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(imageCur < 0 || !images[imageCur]) return;
+  memcpy(images[imageCur] + line * SSTV_W, px, SSTV_W * 2);
+  imageLines[imageCur] = line + 1;
+  seq++;
+}
+
+static void sstvDone(void *)
+{
+  {
+    std::lock_guard<std::mutex> lock(outMutex);
+    sstvActive = false;
+    seq++;
+  }
+  publish("{\"t\":\"img\"}", false);
+}
+
+int sstvImageCount()
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  return imageCount;
+}
+
+bool sstvImageGet(int i, const uint16_t **pixels, char *info, size_t infoLen, int *lines)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(i < 0 || i >= imageCount) return false;
+  int slot = (imageHead - 1 - i + SSTV_SLOTS * 2) % SSTV_SLOTS;
+  if(!images[slot]) return false;
+  *pixels = images[slot];
+  if(info) { strncpy(info, imageInfo[slot], infoLen - 1); info[infoLen - 1] = 0; }
+  if(lines) *lines = imageLines[slot];
+  return true;
+}
+
+bool sstvReceiving() { return sstvActive; }
+
+void sstvStatus(char *out, size_t max)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  strncpy(out, sstvState, max - 1);
+  out[max - 1] = 0;
+}
+
+static void runSstvMode(int m)
+{
+  SstvDecoder *sd = new SstvDecoder(AUDIO_RATE);
+  if(!sd || !sd->ok()) { delete sd; requestedMode = DEC_OFF; return; }
+  sd->onStart(sstvStart, nullptr);
+  sd->onLine(sstvLine);
+  sd->onDone(sstvDone);
+  static int16_t chunk[1200];
+  uint32_t pos = audioWritePos();
+  uint32_t lastInfo = 0;
+  while(requestedMode.load() == m && audioCaptureRunning())
+  {
+    size_t n = audioRead(pos, chunk, 1200);
+    if(n) { sd->process(chunk, n); decoderYield(); }
+    else vTaskDelay(pdMS_TO_TICKS(20));
+    uint32_t now = millis();
+    if(now - lastInfo > 500)
+    {
+      lastInfo = now;
+      std::lock_guard<std::mutex> lock(outMutex);
+      if(sd->receiving()) snprintf(sstvState, sizeof(sstvState), "%s  line %d/256", sd->modeName(), sd->line());
+      else if(sd->lastVis() >= 0) snprintf(sstvState, sizeof(sstvState), "Waiting for VIS (last %d)", sd->lastVis());
+      else snprintf(sstvState, sizeof(sstvState), "Waiting for VIS");
+      seq++;
+    }
+  }
+  sd->stop();
+  delete sd;
+  std::lock_guard<std::mutex> lock(outMutex);
+  sstvActive = false;
+}
+
 static void runTextMode(int m)
 {
+  if(m == DEC_SSTV) { runSstvMode(m); return; }
   static const int map[] = { 0, 0, 0, 0, TXT_CW, TXT_RTTY, TXT_PSK31, TXT_NAVTEX };
   TextDecoder *td = textDecoderCreate(map[m], AUDIO_RATE);
   if(!td) { requestedMode = DEC_OFF; return; }
@@ -595,6 +709,7 @@ void decoderSetMode(const char *name)
   else if(!strcasecmp(name, "rtty")) m = DEC_RTTY;
   else if(!strcasecmp(name, "psk31")) m = DEC_PSK31;
   else if(!strcasecmp(name, "navtex")) m = DEC_NAVTEX;
+  else if(!strcasecmp(name, "sstv")) m = DEC_SSTV;
 
   if(m != DEC_OFF && activeMode == DEC_OFF)
   {

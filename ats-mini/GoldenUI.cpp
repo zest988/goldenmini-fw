@@ -358,12 +358,12 @@ static int scroll = 0;
 
 // Decoder modes selectable in the table's MODE focus
 static const int MODE_MAP = -2;
-static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, MODE_MAP, DEC_OFF };
-static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "MAP", "OFF" };
-static constexpr int MODE_COUNT = 9;
+static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, MODE_MAP, DEC_OFF };
+static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV", "MAP", "OFF" };
+static constexpr int MODE_COUNT = 10;
 static int modeIndex(int m) { for(int i = 0; i < MODE_COUNT; i++) if(MODES[i] == m) return i; return 0; }
 static const char *modeName(int m) { return MODE_NAMES[modeIndex(m)]; }
-static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex" };
+static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex", "sstv" };
 
 // Decoder grid (same order as GOLDENRADIO)
 struct DecTile { const char *name; const char *desc; int mode; };
@@ -377,7 +377,7 @@ static const DecTile DEC_TILES[] =
   { "CW",     "CW - Morse, automatic speed",          DEC_CW },
   { "RTTY",   "RTTY - teletype, weather broadcasts",  DEC_RTTY },
   { "NAVTEX", "NAVTEX - notices to mariners, 518 kHz", DEC_NAVTEX },
-  { "SSTV",   "SSTV - pictures (phone /rx for now)",  -1 },
+  { "SSTV",   "SSTV - pictures, Martin and Scottie",  DEC_SSTV },
   { "WEFAX",  "WEFAX - weather charts (phone /rx)",   -1 },
 };
 static int decTile = 2;
@@ -388,7 +388,7 @@ static const SetTile SET_TILES[] =
 {
   { "DECODER", "DECODER - digital modes",        true },
   { "MAP",     "MAP - stations on a world map",  true },
-  { "IMAGES",  "IMAGES - saved pictures (coming)", false },
+  { "IMAGES",  "IMAGES - received SSTV pictures", true },
   { "MEM",     "MEM - memories",                 true },
   { "EIBI",    "EIBI - load broadcast schedule", true },
   { "WIFI",    "WIFI - network mode",            true },
@@ -409,6 +409,8 @@ static const Preset PSK_P[] = { {"160",1838000},{"80",3580000},{"60",5366500},{"
 static const Preset RTTY_P[] = { {"DWD 4",4581500},{"DWD 7",7644500},{"DWD 10",10099300},{"80",3590000},
                                  {"40",7040000},{"20",14080000},{"15",21080000},{"10",28080000} };
 static const Preset NAV_P[] = { {"518",517000},{"490",489000},{"4209",4208500} };
+static const Preset SSTV_P[] = { {"80",3845000},{"40",7171000},{"20",14230000},{"20b",14233000},
+                                 {"15",21340000},{"10",28680000} };
 
 static int presetCount(int mode)
 {
@@ -418,6 +420,7 @@ static int presetCount(int mode)
     case DEC_PSK31: return 10;
     case DEC_RTTY: return sizeof(RTTY_P) / sizeof(RTTY_P[0]);
     case DEC_NAVTEX: return sizeof(NAV_P) / sizeof(NAV_P[0]);
+    case DEC_SSTV: return sizeof(SSTV_P) / sizeof(SSTV_P[0]);
     default: return HAM_COUNT;
   }
 }
@@ -430,6 +433,7 @@ static Preset presetAt(int mode, int i)
     case DEC_PSK31: return PSK_P[i];
     case DEC_RTTY: return RTTY_P[i];
     case DEC_NAVTEX: return NAV_P[i];
+    case DEC_SSTV: return SSTV_P[i];
     default:
     {
       const HamBand &b = HAM[i];
@@ -441,14 +445,14 @@ static Preset presetAt(int mode, int i)
 // Preset matching the current frequency (same band for ham lists, within 3 kHz for stations)
 static int currentPreset(int mode)
 {
-  if(mode == DEC_RTTY || mode == DEC_NAVTEX)
+  if(mode == DEC_RTTY || mode == DEC_NAVTEX || mode == DEC_SSTV)
   {
     for(int i = 0; i < presetCount(mode); i++)
     {
       int32_t d = (int32_t)currentFrequency - (int32_t)presetAt(mode, i).hz;
       if(abs(d) <= 3000) return i;
     }
-    if(mode == DEC_NAVTEX) return -1;
+    if(mode == DEC_NAVTEX || mode == DEC_SSTV) return -1;
   }
   for(int i = 0; i < HAM_COUNT; i++)
     if(currentFrequency >= HAM[i].lo && currentFrequency <= HAM[i].hi)
@@ -732,9 +736,100 @@ static void drawTextView(int mode)
   }
 }
 
+// Draw an SSTV picture scaled (nearest neighbour) into a box
+static void drawPicture(const uint16_t *px, int lines, int x, int y, int w, int h)
+{
+  for(int dy = 0; dy < h; dy++)
+  {
+    int sy = dy * SSTV_H / h;
+    const uint16_t *row = px + sy * SSTV_W;
+    bool have = sy < lines;
+    for(int dx = 0; dx < w; dx++)
+      spr.drawPixel(x + dx, y + dy, have ? row[dx * SSTV_W / w] : GC(10, 14, 24));
+  }
+  spr.drawRect(x - 1, y - 1, w + 2, h + 2, G_EDGE);
+}
+
+static void drawSstvView()
+{
+  spr.fillSprite(G_TABLE);
+  drawDecoderTop(DEC_SSTV, "");
+  // Picture 145 x 116 on the left, status on the right
+  const uint16_t *px;
+  char info[48];
+  int lines = 0;
+  if(sstvImageGet(0, &px, info, sizeof(info), &lines))
+    drawPicture(px, lines, 4, 37, 145, 116);
+  else
+  {
+    spr.fillRect(4, 37, 145, 116, GC(10, 14, 24));
+    spr.drawRect(3, 36, 147, 118, G_EDGE);
+    text("No picture yet", 76, 90, G_DIM, FONT_DEFAULT, TC_DATUM);
+  }
+  char st[48];
+  sstvStatus(st, sizeof(st));
+  text(sstvReceiving() ? "RECEIVING" : "LISTENING", 158, 38, sstvReceiving() ? G_ORANGE : G_CYAN, FONT_SMALL);
+  text(st, 158, 58, G_WHITE, FONT_DEFAULT);
+  if(lines && !sstvReceiving()) { info[24] = 0; text(info, 158, 72, G_DIM, FONT_DEFAULT); }
+  char buf[40];
+  snprintf(buf, sizeof(buf), "%d picture%s saved", sstvImageCount(), sstvImageCount() == 1 ? "" : "s");
+  text(buf, 158, 92, G_YELLOW, FONT_DEFAULT);
+  text("Settings > IMAGES to view", 158, 104, G_DIM, FONT_DEFAULT);
+  text("Martin M1/M2, Scottie S1/S2", 158, 124, G_DIM, FONT_DEFAULT);
+  text("Starts on the VIS header", 158, 136, G_DIM, FONT_DEFAULT);
+  switch(focus)
+  {
+    case F_LIST: hintBar("PRESET", "-", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "PRESET", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+  }
+}
+
+static int imageIdx = 0;
+
+static void drawImages()
+{
+  spr.fillSprite(G_TABLE);
+  int n = sstvImageCount();
+  if(imageIdx >= n) imageIdx = n ? n - 1 : 0;
+  const uint16_t *px;
+  char info[48];
+  int lines = 0;
+  if(n && sstvImageGet(imageIdx, &px, info, sizeof(info), &lines))
+  {
+    drawPicture(px, lines, 1, 1, 190, 150);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%d / %d", imageIdx + 1, n);
+    text(buf, 200, 4, G_YELLOW, FONT_SMALL);
+    // info: "Mode  date time UTC  freq kHz" split over lines
+    char *a = info, *b = strstr(info, "  ");
+    if(b) { *b = 0; b += 2; }
+    text(a, 200, 26, G_WHITE, FONT_SMALL);
+    if(b)
+    {
+      char *c = strstr(b, "  ");
+      if(c) { *c = 0; c += 2; }
+      text(b, 200, 48, G_WHITE, FONT_DEFAULT);
+      if(c) text(c, 200, 60, G_WHITE, FONT_DEFAULT);
+    }
+    snprintf(buf, sizeof(buf), "%d/256 lines", lines);
+    text(buf, 200, 76, G_DIM, FONT_DEFAULT);
+    text("Download in /rx", 200, 120, G_DIM, FONT_DEFAULT);
+    text("(kept until restart)", 200, 132, G_DIM, FONT_DEFAULT);
+  }
+  else
+  {
+    text("IMAGES", 6, 3, G_YELLOW, FONT_SMALL);
+    text("No SSTV pictures yet.", 160, 60, G_WHITE, FONT_SMALL, TC_DATUM);
+    text("Decoder > SSTV, then tune to 14230 kHz USB", 160, 86, G_DIM, FONT_DEFAULT, TC_DATUM);
+  }
+  hintBar("NEXT", "PICTURE", "BACK");
+}
+
 static void drawTable()
 {
   int mode = decoderMode();
+  if(mode == DEC_SSTV) { drawSstvView(); return; }
   if(decoderIsText(mode)) { drawTextView(mode); return; }
   spr.fillSprite(G_TABLE);
 
@@ -941,6 +1036,7 @@ void drawDecoderScreen()
     case CMD_GSET:    drawSettingsGrid(); break;
     case CMD_LOCEDIT: drawLocator(); break;
     case CMD_MAP:     drawMap(); break;
+    case CMD_IMAGES:  drawImages(); break;
     default:          drawTable(); break;
   }
 }
@@ -955,6 +1051,7 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
   if(cmd == CMD_DECPICK) { decTile = wrapIdx(decTile, enc, 0, 9); return true; }
   if(cmd == CMD_GSET)    { setTile = wrapIdx(setTile, enc, 0, 9); return true; }
   if(cmd == CMD_MAP)     { mapZoomIdx = constrain(mapZoomIdx + enc, 0, 3); return true; }
+  if(cmd == CMD_IMAGES)  { int n = sstvImageCount(); if(n) imageIdx = wrapIdx(imageIdx, enc, 0, n - 1); return true; }
   if(cmd == CMD_LOCEDIT)
   {
     const char *set = locChars(locPos);
@@ -1004,6 +1101,7 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
       case 5: settingsIdx = 23; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Wi-Fi
       case 6: currentCmd = CMD_BRT; break;
       case 1: currentCmd = CMD_MAP; break;
+      case 2: imageIdx = 0; currentCmd = CMD_IMAGES; break;
       case 7: locatorOpen(); break;
       case 9: settingsIdx = 0; currentCmd = CMD_SETTINGS; break;
       default: statusShow(SET_TILES[setTile].name, "Coming in a later update"); break;
@@ -1013,6 +1111,12 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
   if(cmd == CMD_MAP)
   {
     mapPeriodIdx = (mapPeriodIdx + 1) % 3;
+    return true;
+  }
+  if(cmd == CMD_IMAGES)
+  {
+    int n = sstvImageCount();
+    if(n) imageIdx = (imageIdx + 1) % n;
     return true;
   }
   if(cmd == CMD_LOCEDIT)

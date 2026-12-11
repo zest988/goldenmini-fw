@@ -95,11 +95,13 @@ tr.cq td{color:#ffe08a}tr.me td{color:#ff9bd2}
 <div class="row">
 <button id="sstvAuto" class="on">Auto (VIS)</button>
 <select id="sstvMode"><option value="44">Martin M1</option><option value="40">Martin M2</option><option value="60">Scottie S1</option><option value="56">Scottie S2</option></select>
-<button id="sstvStart">Start now</button><button id="sstvStop">Stop</button><button id="sstvSave">Save PNG</button>
+<button id="sstvStart">Start now</button><button id="sstvStop">Stop</button><button id="sstvSave">Save PNG</button><button id="sstvRadio" class="primary">Decode on the radio</button>
 <span class="small" id="sstvStat">Waiting for VIS…</span>
 </div>
 <div class="imgwrap"><canvas id="sstvImg" width="320" height="256" style="width:640px"></canvas></div>
 <div class="small">Tune USB so the SSTV signal sits between 1100 and 2300 Hz (e.g. 14.230 MHz USB). Decoded in the browser from the radio audio.</div>
+<div class="row"><b>Pictures on the radio</b><button id="imgRefresh">Refresh</button></div>
+<div id="gallery" class="row small">None yet.</div>
 </section>
 <section class="panel card" id="p-fax">
 <div class="row">
@@ -148,6 +150,7 @@ function onMsg(m){
 if(m.t==='hello'){hello=m;buildBands();buildModes();return}
 if(m.t==='st'){st=m;showStatus();return}
 if(m.t==='dec'){addDecode(m);renderDecodes();return}
+if(m.t==='img'){loadGallery();return}
 if(m.t==='txt'){const t=$('txtout');t.style.display='block';t.textContent+=m.c;if(t.textContent.length>20000)t.textContent=t.textContent.slice(-15000);t.scrollTop=t.scrollHeight;return}
 if(m.t==='slot'){$('decstat').textContent=m.p+' '+m.ts.replace(/(..)(..)(..)/,'$1:$2:$3')+' → '+(m.n<0?'error':m.n+' decoded');return}
 if(m.t==='err'){toast(m.msg)}
@@ -371,6 +374,10 @@ if(this.line>=m.lines){this.state='idle';$('sstvStat').textContent=m.name+' done
 $('sstvAuto').onclick=()=>{sstv.auto=!sstv.auto;$('sstvAuto').classList.toggle('on',sstv.auto)};
 $('sstvStart').onclick=()=>sstv.start(+$('sstvMode').value);$('sstvStop').onclick=()=>sstv.stop();
 $('sstvSave').onclick=()=>savePng($('sstvImg'),'sstv');
+$('sstvRadio').onclick=()=>{send('m USB');send('dec sstv');toast('SSTV decoding started on the radio')};
+$('imgRefresh').onclick=()=>loadGallery();
+function loadGallery(){fetch('/api/images').then(r=>r.json()).then(a=>{const g=$('gallery');if(!a.length){g.textContent='None yet.';return}
+const t=Date.now();g.innerHTML=a.map(p=>`<a href="/api/image.bmp?i=${p.i}&t=${t}" download="sstv-${p.i}.bmp" style="text-decoration:none;color:inherit"><img src="/api/image.bmp?i=${p.i}&t=${t}" width="160" height="128" style="border-radius:6px;display:block"><div>${p.info.replace(/</g,'&lt;')}</div></a>`).join('')}).catch(()=>{})}
 function savePng(c,name){const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=name+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.png';a.click()}
 // ---------- WEFAX (IOC 576) ----------
 const FAX_W=904;
@@ -421,7 +428,7 @@ $('faxSlant').oninput=e=>$('faxSlantV').textContent=e.target.value;
 fax.c.addEventListener('click',e=>{const r=fax.c.getBoundingClientRect();const x=Math.round((e.clientX-r.left)/r.width*FAX_W);fax.shift=((fax.shift||0)+x)%FAX_W;fax.redraw()});
 // ---------- tabs + info ----------
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
-document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+b.dataset.p));if(b.dataset.p==='dec')drawMap()});
+document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+b.dataset.p));if(b.dataset.p==='dec')drawMap();if(b.dataset.p==='sstv')loadGallery()});
 function updateInfo(){if(!$('p-info').classList.contains('on')||!st)return;const a=st.adc;
 const rows=[['Radio UTC',st.clk?new Date(st.utc*1000).toISOString().slice(11,19):'not set'],['Phone UTC',new Date().toISOString().slice(11,19)],
 ['GPIO11 capture',a.on?'running':'stopped'],['Audio level',a.rms.toFixed(1)+' dBFS'],['ADC range',a.min+' … '+a.max+' (of 0…4095)'],
