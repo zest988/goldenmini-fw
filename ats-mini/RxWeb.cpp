@@ -7,6 +7,8 @@
 #include "Decoders.h"
 #include "CallInfo.h"
 #include "PageRx.h"
+#include "LandMap.h"
+#include <memory>
 
 #include <mutex>
 #include <vector>
@@ -327,6 +329,80 @@ void rxWebInit(AsyncWebServer &server)
 
   server.on("/api/decodes", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "application/json", decoderHistoryJson());
+  });
+
+  // Decode log as CSV (FT8, FT4, WSPR), streamed in chunks
+  server.on("/api/log.csv", HTTP_GET, [](AsyncWebServerRequest *request) {
+    struct State { size_t idx = 0; bool header = false; String pending; };
+    auto st = std::make_shared<State>();
+    AsyncWebServerResponse *response = request->beginChunkedResponse("text/csv",
+      [st](uint8_t *buffer, size_t maxLen, size_t) -> size_t {
+        size_t out = 0;
+        while(out < maxLen)
+        {
+          if(!st->pending.length())
+          {
+            if(!st->header)
+            {
+              st->header = true;
+              st->pending = "date,time_utc,mode,freq_hz,snr_db,dt_s,audio_hz,message,call,grid,country,km,azimuth\r\n";
+            }
+            else
+            {
+              LogEntry e;
+              if(!decoderLogGet(st->idx++, e)) break;
+              time_t t = e.epoch;
+              struct tm tm;
+              gmtime_r(&t, &tm);
+              char call[13], grid[7];
+              messageStation(e.msg, call, grid);
+              int km = 0, az = 0;
+              bool geo = grid[0] && *myLocator() && gridDistance(myLocator(), grid, &km, &az);
+              char line[200];
+              snprintf(line, sizeof(line), "%04d-%02d-%02d,%02d:%02d:%02d,%s,%lu,%d,%.1f,%u,\"%s\",%s,%s,%s,%s,%s\r\n",
+                       tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+                       e.mode == DEC_FT4 ? "FT4" : e.mode == DEC_WSPR ? "WSPR" : "FT8",
+                       (unsigned long)e.freq, e.snr, e.dt10 / 10.0f, e.df, e.msg, call, grid,
+                       call[0] ? callCountry(call) : "", geo ? String(km).c_str() : "", geo ? String(az).c_str() : "");
+              st->pending = line;
+            }
+          }
+          size_t n = min(maxLen - out, (size_t)st->pending.length());
+          memcpy(buffer + out, st->pending.c_str(), n);
+          st->pending = st->pending.substring(n);
+          out += n;
+        }
+        return out;
+      });
+    response->addHeader("Content-Disposition", "attachment; filename=\"goldenmini-decodes.csv\"");
+    request->send(response);
+  });
+
+  // Text decoder log (CW, RTTY, PSK31, NAVTEX)
+  server.on("/api/log.txt", HTTP_GET, [](AsyncWebServerRequest *request) {
+    size_t total = decoderTextLogSize();
+    if(!total) return request->send(200, "text/plain", "No CW/RTTY/PSK31/NAVTEX text received yet.\n");
+    auto pos = std::make_shared<size_t>(0);
+    AsyncWebServerResponse *response = request->beginResponse("text/plain", total,
+      [pos](uint8_t *buffer, size_t maxLen, size_t) -> size_t {
+        size_t n = decoderTextLogRead(*pos, (char *)buffer, maxLen);
+        *pos += n;
+        return n;
+      });
+    response->addHeader("Content-Disposition", "attachment; filename=\"goldenmini-text.txt\"");
+    request->send(response);
+  });
+
+  server.on("/api/log/clear", HTTP_POST, [](AsyncWebServerRequest *request) {
+    decoderLogClear();
+    request->send(200, "text/plain", "ok");
+  });
+
+  // World land mask for the map (0.5 degree cells, 720 x 360 bits)
+  server.on("/api/land.bin", HTTP_GET, [](AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/octet-stream", LAND_BITS, sizeof(LAND_BITS));
+    response->addHeader("Cache-Control", "max-age=86400");
+    request->send(response);
   });
 
   // Raw capture download for checking the GPIO11 signal: /rx.wav?s=<seconds>

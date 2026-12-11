@@ -17,6 +17,8 @@ Open **http://&lt;radio-ip&gt;/rx** (or `http://192.168.4.1/rx` on the radio's o
 | **WSPR** decoding (own decoder: sync search, Fano, type-1 messages) | radio |
 | **SSTV** Martin M1/M2, Scottie S1/S2 with VIS auto-start | browser |
 | **WEFAX** 120/90/60 LPM with start/stop tones, phasing, slant and edge adjust | browser |
+| Decode log export: `/api/log.csv` (FT8/FT4/WSPR) and `/api/log.txt` (CW/RTTY/PSK31/NAVTEX) | radio |
+| World MAP of decoded stations (radio screen and /rx), land from Natural Earth (public domain) | radio + browser |
 | Phone-to-radio clock sync (needed for FT8/WSPR without internet) | radio |
 | Speaker off while listening on the phone, GPIO11 WAV capture (`/rx.wav?s=10`) | radio |
 

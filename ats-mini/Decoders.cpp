@@ -38,6 +38,47 @@ static DecodeRow rows[48];
 static int rowCount = 0, rowHead = 0;
 static std::atomic<uint32_t> seq{0};
 
+//
+// Long decode log in PSRAM
+//
+static constexpr size_t LOG_MAX = 4000;
+static LogEntry *logBuf = nullptr;
+static size_t logHead = 0, logCount = 0;
+
+static void logAppend(int m, int64_t slotEpochUs, uint32_t freq, float dt, int df, int snr, const char *msg)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(!logBuf) logBuf = (LogEntry *)heap_caps_calloc(LOG_MAX, sizeof(LogEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!logBuf) return;
+  LogEntry &e = logBuf[logHead];
+  e.epoch = (uint32_t)(slotEpochUs / 1000000);
+  e.freq = freq;
+  e.dt10 = (int16_t)lrintf(dt * 10);
+  e.df = constrain(df, 0, 65535);
+  e.snr = constrain(snr, -99, 99);
+  e.mode = m;
+  strncpy(e.msg, msg, sizeof(e.msg) - 1);
+  e.msg[sizeof(e.msg) - 1] = 0;
+  logHead = (logHead + 1) % LOG_MAX;
+  if(logCount < LOG_MAX) logCount++;
+}
+
+size_t decoderLogCount()
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  return logCount;
+}
+
+bool decoderLogGet(size_t i, LogEntry &e)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(!logBuf || i >= logCount) return false;
+  e = logBuf[(logHead + LOG_MAX - logCount + i) % LOG_MAX];
+  return true;
+}
+
+void decoderLogClear();   // defined after the text log
+
 static void addRow(int m, const String &ts, int snr, int df, const char *msg)
 {
   std::lock_guard<std::mutex> lock(outMutex);
@@ -191,10 +232,15 @@ static String slotTimeText(int64_t slotEpochUs)
   return buf;
 }
 
-// The decoders run at idle priority and pause regularly. On their own they
-// would starve core 0's idle task, which the task watchdog watches (and
-// reboots the radio on timeout), and Wi-Fi.
-static void decoderYield() { vTaskDelay(1); }
+// Long decodes pause for 1 ms every 20 ms. Without it they would starve
+// core 0's idle task, which the task watchdog watches (it reboots the radio
+// on timeout), and Wi-Fi.
+static void decoderYield()
+{
+  static int64_t last = 0;
+  int64_t now = esp_timer_get_time();
+  if(now - last > 20000) { vTaskDelay(1); last = esp_timer_get_time(); }
+}
 
 static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
 {
@@ -265,6 +311,7 @@ static int decodeFtx(int m, const int16_t *audio, uint32_t n, int64_t slotEpochU
     j += "\"}";
     publish(j, true);
     addRow(m, ts, (int)lrintf(snr), (int)lrintf(df), text);
+    logAppend(m, slotEpochUs, dialHz + (uint32_t)lrintf(df), dt - 0.5f, (int)lrintf(df), (int)lrintf(snr), text);
   }
   hashtableCleanup(10);
   free(candidates);
@@ -294,6 +341,7 @@ static int decodeWsprSlot(const int16_t *audio, uint32_t n, int64_t slotEpochUs,
     j += "\"}";
     publish(j, true);
     addRow(DEC_WSPR, ts, (int)lrintf(s.snr), (int)lrintf(s.freq), s.message);
+    logAppend(DEC_WSPR, slotEpochUs, dialHz + (uint32_t)lrintf(s.freq), s.dt, (int)lrintf(s.freq), (int)lrintf(s.snr), s.message);
   }
   return found;
 }
@@ -307,9 +355,50 @@ static size_t textHead = 0, textLen = 0;
 static char textInfo[48] = "";
 static String textBatch;
 
+// Text log for export: 32 KB ring in PSRAM
+static constexpr size_t TEXT_LOG = 32768;
+static char *textLog = nullptr;
+static size_t textLogHead = 0, textLogLen = 0;
+
+static void textLogPut(char c)
+{
+  if(!textLog) textLog = (char *)heap_caps_malloc(TEXT_LOG, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!textLog) return;
+  textLog[textLogHead] = c;
+  textLogHead = (textLogHead + 1) % TEXT_LOG;
+  if(textLogLen < TEXT_LOG) textLogLen++;
+}
+
+size_t decoderTextLogSize()
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  return textLogLen;
+}
+
+size_t decoderTextLogRead(size_t offset, char *out, size_t max)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(!textLog || offset >= textLogLen) return 0;
+  size_t n = textLogLen - offset < max ? textLogLen - offset : max;
+  size_t start = (textLogHead + TEXT_LOG - textLogLen + offset) % TEXT_LOG;
+  for(size_t i = 0; i < n; i++) out[i] = textLog[(start + i) % TEXT_LOG];
+  return n;
+}
+
+void decoderLogClear()
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  logHead = logCount = 0;
+  textLogHead = textLogLen = 0;
+  rowCount = rowHead = 0;
+  history.clear();
+  seq++;
+}
+
 static void textEmit(char c, void *)
 {
   std::lock_guard<std::mutex> lock(outMutex);
+  textLogPut(c);
   textRing[textHead] = c;
   textHead = (textHead + 1) % TEXT_RING;
   if(textLen < TEXT_RING) textLen++;
@@ -344,6 +433,18 @@ static void runTextMode(int m)
   TextDecoder *td = textDecoderCreate(map[m], AUDIO_RATE);
   if(!td) { requestedMode = DEC_OFF; return; }
   td->onChar(textEmit, nullptr);
+  {
+    // Session header in the exported text log
+    char hdr[80];
+    time_t now = time(nullptr);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    snprintf(hdr, sizeof(hdr), "\n=== %04d-%02d-%02d %02d:%02d UTC  %s  %lu.%02lu kHz ===\n",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, modeName(m),
+             (unsigned long)(currentFrequency / 1000), (unsigned long)(currentFrequency % 1000 / 10));
+    std::lock_guard<std::mutex> lock(outMutex);
+    for(const char *p = hdr; *p; p++) textLogPut(*p);
+  }
   static int16_t chunk[1200];
   uint32_t pos = audioWritePos();
   uint32_t lastInfo = 0, lastBatch = 0;
@@ -517,7 +618,7 @@ void decoderSetMode(const char *name)
   requestedMode = m;
 
   if(m != DEC_OFF && !decodeTask)
-    xTaskCreatePinnedToCore(decodeLoop, "decoder", 20480, nullptr, tskIDLE_PRIORITY, &decodeTask, 0);
+    xTaskCreatePinnedToCore(decodeLoop, "decoder", 20480, nullptr, 1, &decodeTask, 0);
 }
 
 int decoderMode() { return activeMode; }

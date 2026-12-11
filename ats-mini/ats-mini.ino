@@ -831,7 +831,7 @@ void loop()
   {
     if(currentCmd != CMD_NONE && currentCmd != CMD_SEEK && currentCmd != CMD_SCAN && currentCmd != CMD_MEMORY &&
        currentCmd != CMD_DECODE && currentCmd != CMD_DECPICK && currentCmd != CMD_GSET &&
-       currentCmd != CMD_LOCEDIT)
+       currentCmd != CMD_LOCEDIT && currentCmd != CMD_MAP)
     {
       currentCmd = CMD_NONE;
       needRedraw = true;

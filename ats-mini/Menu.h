@@ -55,6 +55,7 @@
 #define CMD_ANTCAP     0x3700 // |
 #define CMD_ENC_ACCEL  0x3800 // |
 #define CMD_LOCEDIT    0x3A00 // Locator editor (full screen)
+#define CMD_MAP        0x3B00 // Spots world map (full screen)
 #define CMD_AMP_CLASS  0x3900 //-+
 
 // UI Layouts

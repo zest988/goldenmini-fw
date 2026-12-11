@@ -73,7 +73,7 @@ tr.cq td{color:#ffe08a}tr.me td{color:#ff9bd2}
 
 <section class="panel on card" id="p-dec">
   <div class="row">
-    <button data-dec="ft8">FT8</button><button data-dec="ft4">FT4</button><button data-dec="wspr">WSPR</button><button data-dec="off">Off</button>
+    <button data-dec="ft8">FT8</button><button data-dec="ft4">FT4</button><button data-dec="wspr">WSPR</button><button data-dec="cw">CW</button><button data-dec="rtty">RTTY</button><button data-dec="psk31">PSK31</button><button data-dec="navtex">NAVTEX</button><button data-dec="off">Off</button>
     <select id="preset"><option value="">Band presets…</option></select>
     <div class="bar"><i id="prog"></i></div><span class="small" id="decstat"></span>
   </div>
@@ -82,7 +82,12 @@ tr.cq td{color:#ffe08a}tr.me td{color:#ff9bd2}
     <label>My call <input id="mycall" maxlength="12" style="width:90px"></label>
     <button id="clearDec">Clear</button><span id="clkwarn" class="warn"></span>
   </div>
+  <div class="row">
+    <a href="/api/log.csv" download><button class="primary">⬇ Export CSV</button></a><a href="/api/log.txt" download><button>⬇ Export text</button></a><button id="clearLog">Clear radio log</button>
+    <label class="small">Map <select id="mapZoom"><option value="1">World</option><option value="2">2×</option><option value="3" selected>3×</option><option value="5">5×</option></select></label>
+  </div>
   <canvas id="map" width="720" height="360" style="margin:6px 0"></canvas>
+  <pre id="txtout" style="display:none;white-space:pre-wrap;max-height:300px;overflow:auto;background:#08141c;color:#65f0aa;border-radius:10px;padding:8px;font:13px/1.4 ui-monospace,monospace;margin:6px 0"></pre>
   <div id="declist"><table><thead><tr><th>UTC</th><th>Mode</th><th>dB</th><th>DT</th><th>Freq</th><th>Message</th><th>km</th></tr></thead><tbody id="decbody"></tbody></table></div>
   <div class="small">Decoding runs on the radio from the GPIO11 audio. FT8/FT4/WSPR need USB mode (SSB patch) and the radio clock set — this page sets it from your phone.</div>
 </section>
@@ -149,6 +154,7 @@ function onMsg(m){
   if(m.t==='hello'){hello=m;buildBands();buildModes();return}
   if(m.t==='st'){st=m;showStatus();return}
   if(m.t==='dec'){addDecode(m);renderDecodes();return}
+  if(m.t==='txt'){const t=$('txtout');t.style.display='block';t.textContent+=m.c;if(t.textContent.length>20000)t.textContent=t.textContent.slice(-15000);t.scrollTop=t.scrollHeight;return}
   if(m.t==='slot'){$('decstat').textContent=m.p+' '+m.ts.replace(/(..)(..)(..)/,'$1:$2:$3')+' → '+(m.n<0?'error':m.n+' decoded');return}
   if(m.t==='err'){toast(m.msg)}
 }
@@ -277,17 +283,35 @@ function renderDecodes(){
     const cls=call&&d.msg.toUpperCase().split(' ').includes(call)?'me':/^CQ /.test(d.msg)?'cq':'';
     h+=`<tr class="${cls}"><td>${d.ts.replace(/(..)(..)(..)/,'$1:$2:$3')}</td><td>${d.p}</td><td>${d.snr}</td><td>${d.dt}</td><td>${fmtKHz(d.f)}</td><td>${d.msg.replace(/</g,'&lt;')}</td><td>${km}</td></tr>`}
   $('decbody').innerHTML=h;drawMap()}
+// World land mask from the radio (720x360 bits, 0.5 degree cells)
+let land=null;
+fetch('/api/land.bin').then(r=>r.arrayBuffer()).then(b=>{land=new Uint8Array(b);drawMap()}).catch(()=>{});
+function landAt(lat,lon){if(!land)return false;let x=Math.floor((lon+180)*2),y=Math.floor((90-lat)*2);x=((x%720)+720)%720;if(y<0||y>=360)return false;return(land[y*90+(x>>3)]&(0x80>>(x&7)))!==0}
+$('mapZoom').onchange=drawMap;
+$('clearLog').onclick=()=>{if(confirm('Delete the decode log stored on the radio?'))fetch('/api/log/clear',{method:'POST'}).then(()=>{decs.length=0;renderDecodes();$('txtout').textContent=''})};
 function drawMap(){
-  const c=$('map'),x=c.getContext('2d'),W=c.width,H=c.height;x.fillStyle='#07121a';x.fillRect(0,0,W,H);
-  x.strokeStyle='#18303c';x.fillStyle='#2e5566';x.font='10px monospace';
-  for(let i=0;i<=18;i++){const px=i*W/18;x.beginPath();x.moveTo(px,0);x.lineTo(px,H);x.stroke()}
-  for(let j=0;j<=18;j++){const py=j*H/18;x.beginPath();x.moveTo(0,py);x.lineTo(W,py);x.stroke()}
-  for(let i=0;i<18;i++)for(let j=0;j<18;j++)x.fillText(String.fromCharCode(65+i)+String.fromCharCode(65+17-j),i*W/18+3,j*H/18+11);
-  const P=ll=>[(ll[1]+180)/360*W,(90-ll[0])/180*H];
-  const me=grid2ll($('myloc').value);const now=decs.length?decs[decs.length-1].ts:'';
-  decs.forEach(d=>{if(!d.ll)return;const[px,py]=P(d.ll);const fresh=d.ts===now;
-    if(me){const[mx,my]=P(me);x.strokeStyle=fresh?'#57f0a655':'#57f0a618';x.beginPath();x.moveTo(mx,my);x.lineTo(px,py);x.stroke()}
-    x.fillStyle=d.p==='WSPR'?'#ff9bd2':fresh?'#ffe28a':'#5bd68a';x.beginPath();x.arc(px,py,fresh?4:3,0,7);x.fill()});
+  const c=$('map'),x=c.getContext('2d'),W=c.width,H=c.height;
+  const me=grid2ll($('myloc').value),z=+$('mapZoom').value;
+  const spanLon=360/z,spanLat=spanLon*H/W;
+  let cLat=me&&z>1?me[0]:0,cLon=me&&z>1?me[1]:0;cLat=Math.max(-90+spanLat/2,Math.min(90-spanLat/2,cLat));
+  const lon0=cLon-spanLon/2,lat0=cLat+spanLat/2;
+  const P=ll=>{let dl=ll[1]-lon0;dl=((dl%360)+360)%360;return[dl/spanLon*W,(lat0-ll[0])/spanLat*H]};
+  // Land and sea
+  const img=x.createImageData(W,H);
+  for(let py=0;py<H;py++){const lat=lat0-(py+0.5)/H*spanLat;for(let px=0;px<W;px++){const lon=lon0+(px+0.5)/W*spanLon;const l=landAt(lat,lon),i=(py*W+px)*4;
+    img.data[i]=l?28:6;img.data[i+1]=l?96:28;img.data[i+2]=l?62:70;img.data[i+3]=255}}
+  x.putImageData(img,0,0);
+  // Grid every 10 or 20 degrees
+  x.strokeStyle='#ffffff18';x.lineWidth=1;const step=z>=3?10:20;
+  for(let lo=Math.ceil(lon0/step)*step;lo<lon0+spanLon;lo+=step){const px=(lo-lon0)/spanLon*W;x.beginPath();x.moveTo(px,0);x.lineTo(px,H);x.stroke()}
+  for(let la=Math.ceil((lat0-spanLat)/step)*step;la<lat0;la+=step){const py=(lat0-la)/spanLat*H;x.beginPath();x.moveTo(0,py);x.lineTo(W,py);x.stroke()}
+  const now=decs.length?decs[decs.length-1].ts:'',seen=new Set();
+  x.font='11px ui-monospace,monospace';
+  for(let i=decs.length-1;i>=0;i--){const d=decs[i];if(!d.ll)continue;const call=d.msg.split(' ')[d.msg.startsWith('CQ ')?1:1]||'';
+    const key=call+d.grid;if(seen.has(key))continue;seen.add(key);const[px,py]=P(d.ll);if(px<0||px>W||py<0||py>H)continue;const fresh=d.ts===now;
+    if(me){const[mx,my]=P(me);x.strokeStyle=fresh?'#ffe08a80':'#57f0a625';x.beginPath();x.moveTo(mx,my);x.lineTo(px,py);x.stroke()}
+    x.fillStyle=d.p==='WSPR'?'#ff9bd2':fresh?'#ffe08a':'#57f0a6';x.beginPath();x.arc(px,py,fresh?4:3,0,7);x.fill();
+    if(z>=3){x.fillStyle='#ffffffcc';x.fillText(call,px+5,py-4)}}
   if(me){const[mx,my]=P(me);x.fillStyle='#ff6b6b';x.beginPath();x.arc(mx,my,5,0,7);x.fill()}
 }
 

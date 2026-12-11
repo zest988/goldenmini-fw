@@ -34,6 +34,25 @@ bool decoderBusy();
 
 // Text modes: the most recent received text (up to max-1 chars) and a status line
 size_t decoderText(char *out, size_t max);
+
+// Long decode log for export and the map (PSRAM, oldest first)
+struct LogEntry
+{
+  uint32_t epoch;    // UTC seconds of the slot start
+  uint32_t freq;     // RF frequency of the signal, Hz
+  int16_t dt10;      // time offset, 0.1 s
+  uint16_t df;       // audio frequency, Hz
+  int8_t snr;
+  uint8_t mode;
+  char msg[36];
+};
+size_t decoderLogCount();
+bool decoderLogGet(size_t i, LogEntry &e);
+void decoderLogClear();
+
+// Text decoder log (all received text with a header line per session)
+size_t decoderTextLogSize();
+size_t decoderTextLogRead(size_t offset, char *out, size_t max);
 void decoderTextInfo(char *out, size_t max);
 
 #endif

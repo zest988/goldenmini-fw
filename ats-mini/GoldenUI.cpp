@@ -10,6 +10,7 @@
 #include "CallInfo.h"
 #include "ScreenSpectrum.h"
 #include "AudioCapture.h"
+#include "LandMap.h"
 
 #include <time.h>
 #include <esp_system.h>
@@ -356,9 +357,10 @@ static int bandSel = 3;          // pending band in F_BAND
 static int scroll = 0;
 
 // Decoder modes selectable in the table's MODE focus
-static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_OFF };
-static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "OFF" };
-static constexpr int MODE_COUNT = 8;
+static const int MODE_MAP = -2;
+static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, MODE_MAP, DEC_OFF };
+static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "MAP", "OFF" };
+static constexpr int MODE_COUNT = 9;
 static int modeIndex(int m) { for(int i = 0; i < MODE_COUNT; i++) if(MODES[i] == m) return i; return 0; }
 static const char *modeName(int m) { return MODE_NAMES[modeIndex(m)]; }
 static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex" };
@@ -385,7 +387,7 @@ struct SetTile { const char *name; const char *desc; bool enabled; };
 static const SetTile SET_TILES[] =
 {
   { "DECODER", "DECODER - digital modes",        true },
-  { "MAP",     "MAP - spots world map (coming)", false },
+  { "MAP",     "MAP - stations on a world map",  true },
   { "IMAGES",  "IMAGES - saved pictures (coming)", false },
   { "MEM",     "MEM - memories",                 true },
   { "EIBI",    "EIBI - load broadcast schedule", true },
@@ -754,8 +756,12 @@ static void drawTable()
   text("Hz", 44, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
   text("MESSAGES", 50, 49, G_WHITE, FONT_DEFAULT);
   text("COUNTRY", 186, 49, G_CYAN, FONT_DEFAULT);
-  text("km", 282, 49, G_WHITE, FONT_DEFAULT, TR_DATUM);
-  text("AZ", 316, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  if(*myLocator())
+  {
+    text("km", 282, 49, G_WHITE, FONT_DEFAULT, TR_DATUM);
+    text("AZ", 316, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  }
+  else text("set LOC", 316, 49, G_YELLOW, FONT_DEFAULT, TR_DATUM);
 
   static DecodeRow rows[48];
   int n = decoderRows(rows, 48);
@@ -812,8 +818,6 @@ static void drawTable()
                     : "Listening... decodes appear at the end of each slot";
     text(msg, 160, 96, G_DIM, FONT_DEFAULT, TC_DATUM);
   }
-  if(!*me && n)
-    text("Set your locator in /rx for km/AZ", 316, 140, G_DIM, FONT_DEFAULT, TR_DATUM);
 
   // Scroll bar
   if(n > 8)
@@ -830,6 +834,105 @@ static void drawTable()
   }
 }
 
+//
+// MAP: decoded stations on a world map around the operator
+//
+static int mapZoomIdx = 2;                 // 1x, 2x, 3x, 5x
+static const int MAP_ZOOMS[] = { 1, 2, 3, 5 };
+static int mapPeriodIdx = 1;               // 15 min, 1 h, all
+static const uint32_t MAP_PERIODS[] = { 15 * 60, 60 * 60, 0 };
+static const char *const MAP_PERIOD_NAMES[] = { "15 MIN", "1 HOUR", "ALL" };
+
+static void drawMap()
+{
+  const int MY = 16, MH = 136;             // map area below the header
+  int z = MAP_ZOOMS[mapZoomIdx];
+  float spanLon = 360.0f / z, spanLat = spanLon * MH / 320.0f;
+  float myLat = 0, myLon = 0;
+  bool haveMe = gridToLatLon(myLocator(), &myLat, &myLon);
+  float cLat = haveMe && z > 1 ? myLat : 0, cLon = haveMe && z > 1 ? myLon : 0;
+  if(spanLat < 180) cLat = constrain(cLat, -90 + spanLat / 2, 90 - spanLat / 2);
+  float lon0 = cLon - spanLon / 2, lat0 = cLat + spanLat / 2;
+
+  // Land and sea
+  const uint16_t sea = GC(4, 26, 72), land = GC(30, 104, 64), coast = GC(70, 160, 100);
+  for(int py = 0; py < MH; py++)
+  {
+    float lat = lat0 - (py + 0.5f) * spanLat / MH;
+    bool prev = false;
+    for(int px = 0; px < 320; px++)
+    {
+      float lon = lon0 + (px + 0.5f) * spanLon / 320;
+      bool l = landAt(lat, lon);
+      spr.drawPixel(px, MY + py, l ? (l != prev && px ? coast : land) : sea);
+      prev = l;
+    }
+  }
+  // Graticule
+  int step = z >= 3 ? 10 : 30;
+  for(int lo = (int)ceilf(lon0 / step) * step; lo < lon0 + spanLon; lo += step)
+    spr.drawFastVLine((int)((lo - lon0) / spanLon * 320), MY, MH, GC(40, 70, 120));
+  for(int la = (int)ceilf((lat0 - spanLat) / step) * step; la < lat0; la += step)
+    spr.drawFastHLine(0, MY + (int)((lat0 - la) / spanLat * MH), 320, GC(40, 70, 120));
+
+  auto project = [&](float lat, float lon, int *x, int *y) -> bool {
+    float dl = fmodf(lon - lon0 + 720.0f, 360.0f);
+    *x = (int)(dl / spanLon * 320);
+    *y = MY + (int)((lat0 - lat) / spanLat * MH);
+    return *x >= 0 && *x < 320 && *y >= MY && *y < MY + MH;
+  };
+
+  // Stations from the decode log, newest first, one dot per callsign
+  uint32_t now = time(nullptr);
+  uint32_t period = MAP_PERIODS[mapPeriodIdx];
+  size_t n = decoderLogCount();
+  uint32_t newest = 0;
+  static char seenCalls[150][13];
+  int nseen = 0, plotted = 0;
+  int mx = 0, my = 0;
+  bool meVisible = haveMe && project(myLat, myLon, &mx, &my);
+  for(size_t i = n; i-- > 0 && nseen < 150;)
+  {
+    LogEntry e;
+    if(!decoderLogGet(i, e)) break;
+    if(!newest) newest = e.epoch;
+    if(period && clockAvailable() && now - e.epoch > period) break;
+    char call[13], grid[7];
+    messageStation(e.msg, call, grid);
+    if(!call[0] || !grid[0]) continue;
+    bool dup = false;
+    for(int k = 0; k < nseen && !dup; k++) dup = !strcmp(seenCalls[k], call);
+    if(dup) continue;
+    strcpy(seenCalls[nseen++], call);
+    float lat, lon;
+    int x, y;
+    if(!gridToLatLon(grid, &lat, &lon) || !project(lat, lon, &x, &y)) continue;
+    bool fresh = e.epoch == newest;
+    if(fresh && meVisible) spr.drawLine(mx, my, x, y, GC(255, 220, 120));
+    uint16_t col = e.mode == DEC_WSPR ? GC(255, 150, 210) : fresh ? G_YELLOW : G_GREEN;
+    spr.fillCircle(x, y, fresh ? 3 : 2, col);
+    if(z >= 3) text(call, x + 4, y - 9, G_WHITE, FONT_DEFAULT);
+    plotted++;
+  }
+  if(meVisible)
+  {
+    spr.fillCircle(mx, my, 4, G_RED);
+    spr.drawCircle(mx, my, 5, G_WHITE);
+  }
+
+  // Header
+  spr.fillRect(0, 0, 320, 16, G_BAR);
+  char buf[48];
+  snprintf(buf, sizeof(buf), "%dx MAP", z);
+  text(buf, 3, 1, G_YELLOW, FONT_SMALL);
+  snprintf(buf, sizeof(buf), "%d stations  %s", plotted, MAP_PERIOD_NAMES[mapPeriodIdx]);
+  text(buf, 72, 4, G_WHITE, FONT_DEFAULT);
+  if(!haveMe) text("set LOC", 238, 4, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  utcText(buf, sizeof(buf), true);
+  text(buf, 318, 1, clockAvailable() ? G_GREEN : G_RED, FONT_SMALL, TR_DATUM);
+  hintBar("PERIOD", "ZOOM", "BACK");
+}
+
 void drawDecoderScreen()
 {
   switch(currentCmd)
@@ -837,6 +940,7 @@ void drawDecoderScreen()
     case CMD_DECPICK: drawPicker(); break;
     case CMD_GSET:    drawSettingsGrid(); break;
     case CMD_LOCEDIT: drawLocator(); break;
+    case CMD_MAP:     drawMap(); break;
     default:          drawTable(); break;
   }
 }
@@ -850,6 +954,7 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
 {
   if(cmd == CMD_DECPICK) { decTile = wrapIdx(decTile, enc, 0, 9); return true; }
   if(cmd == CMD_GSET)    { setTile = wrapIdx(setTile, enc, 0, 9); return true; }
+  if(cmd == CMD_MAP)     { mapZoomIdx = constrain(mapZoomIdx + enc, 0, 3); return true; }
   if(cmd == CMD_LOCEDIT)
   {
     const char *set = locChars(locPos);
@@ -898,10 +1003,16 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
       case 4: settingsIdx = 18; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Load EiBi
       case 5: settingsIdx = 23; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Wi-Fi
       case 6: currentCmd = CMD_BRT; break;
+      case 1: currentCmd = CMD_MAP; break;
       case 7: locatorOpen(); break;
       case 9: settingsIdx = 0; currentCmd = CMD_SETTINGS; break;
       default: statusShow(SET_TILES[setTile].name, "Coming in a later update"); break;
     }
+    return true;
+  }
+  if(cmd == CMD_MAP)
+  {
+    mapPeriodIdx = (mapPeriodIdx + 1) % 3;
     return true;
   }
   if(cmd == CMD_LOCEDIT)
@@ -929,6 +1040,7 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
       focus = F_MODE;
       break;
     case F_MODE:
+      if(MODES[pickIdx] == MODE_MAP) { currentCmd = CMD_MAP; focus = F_LIST; return true; }
       if(MODES[pickIdx] == DEC_OFF) { decoderSetMode("off"); currentCmd = CMD_NONE; }
       else if(MODES[pickIdx] != decoderMode()) startDecoder(MODES[pickIdx], -1);
       focus = F_LIST;
@@ -976,14 +1088,15 @@ bool goldenTick()
               (uiLayoutIdx == UI_GOLDEN || currentCmd == CMD_DECODE);
   specEnable(want);
   bool redraw = specTick() && currentCmd != CMD_DECPICK && currentCmd != CMD_GSET &&
-                currentCmd != CMD_LOCEDIT;
+                currentCmd != CMD_LOCEDIT && currentCmd != CMD_MAP;
 
   // Decoder table: refresh on new results and once a second for clock/progress
-  if(currentCmd == CMD_DECODE)
+  if(currentCmd == CMD_DECODE || currentCmd == CMD_MAP)
   {
     static uint32_t lastSeq = 0, lastMs = 0;
     uint32_t s = decoderSeq();
-    if(s != lastSeq || millis() - lastMs > 1000) { lastSeq = s; lastMs = millis(); redraw = true; }
+    uint32_t every = currentCmd == CMD_MAP ? 5000 : 1000;
+    if(s != lastSeq || millis() - lastMs > every) { lastSeq = s; lastMs = millis(); redraw = true; }
   }
   else if(uiLayoutIdx == UI_GOLDEN && decoderMode() != DEC_OFF)
   {

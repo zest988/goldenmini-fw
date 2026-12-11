@@ -460,7 +460,8 @@ void drawScreen()
   }
 
   // Full-screen decoder views
-  if(currentCmd == CMD_DECODE || currentCmd == CMD_DECPICK || currentCmd == CMD_GSET || currentCmd == CMD_LOCEDIT)
+  if(currentCmd == CMD_DECODE || currentCmd == CMD_DECPICK || currentCmd == CMD_GSET || currentCmd == CMD_LOCEDIT ||
+     currentCmd == CMD_MAP)
   {
     drawDecoderScreen();
     spr.pushSprite(0, 0);

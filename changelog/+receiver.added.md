@@ -3,3 +3,5 @@ New "Golden" screen layout (default) in a blue GOLDENRADIO-style look: large fre
 New Decoder menu: pick FT8, FT4 or WSPR and read decoded messages on the radio's screen with country, distance and beam heading, switch bands from a band bar.
 Settings and Decoder menus as icon tiles, knob entry for your locator, and lists that drop down under the BAND/MOD/STEP/BW/AGC bar.
 CW, RTTY, PSK31 and NAVTEX decoders on the radio's screen, with station presets (NAVTEX 518/490 kHz, DWD weather RTTY, ham bands).
+MAP screen on the radio and in /rx: decoded stations on a world map with zoom (1x to 5x) around your locator.
+Export the decode log from /rx as CSV (FT8/FT4/WSPR with country, km and bearing) and CW/RTTY/PSK31/NAVTEX text as a text file.
