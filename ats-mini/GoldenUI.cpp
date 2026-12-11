@@ -188,6 +188,8 @@ static void drawSMeterGolden(int x, int y)
   spr.fillTriangle(px - 3, y + 26, px + 3, y + 26, px, y + 21, G_DIM);
 }
 
+static int chipX[6];
+
 static void drawChips(int y)
 {
   char band[16], mod[12], step[16], bw[12], agc[14];
@@ -210,6 +212,7 @@ static void drawChips(int y)
   {
     int w = widths[i] + (extra > 0 ? extra : 0);
     if(i == 5) w = 320 - x;
+    chipX[i] = x;
     bool active = currentCmd == cmds[i];
     spr.fillRect(x, y, w - 1, 15, active ? G_ORANGE : G_CHIP);
     spr.drawRect(x, y, w - 1, 15, active ? G_YELLOW : G_EDGE);
@@ -294,7 +297,14 @@ void drawLayoutGolden()
   // ats-mini menus keep their sidebar, drawn over the left of the screen
   if(currentCmd != CMD_NONE && currentCmd != CMD_TUNE && currentCmd != CMD_FREQ &&
      currentCmd != CMD_SCAN)
-    drawSideBar(currentCmd, 0, 40);
+  {
+    // Lists for the chip being changed drop down right under that chip
+    static const uint16_t chipCmds[] = { CMD_BAND, CMD_MODE, CMD_STEP, CMD_BANDWIDTH, CMD_AGC, CMD_SEEK };
+    int x = 0, y = 40;
+    for(int i = 0; i < 6; i++)
+      if(currentCmd == chipCmds[i]) { x = chipX[i] < 320 - 88 ? chipX[i] : 320 - 88; y = 46; }
+    drawSideBar(currentCmd, x, y);
+  }
 
   // Knob/button hints
   if(currentCmd == CMD_NONE || currentCmd == CMD_TUNE)
@@ -330,9 +340,41 @@ static int pickIdx = 0;          // picker tile, and pending mode in F_MODE
 static int bandSel = 3;          // pending band in F_BAND
 static int scroll = 0;
 
-static const char *const PICK_NAMES[] = { "FT8", "FT4", "WSPR", "OFF" };
-static const char *const PICK_DESC[] = { "FT8 - weak signals, 15 s", "FT4 - faster, 7.5 s",
-                                         "WSPR - beacons, 2 min", "Stop the decoder" };
+static const char *const PICK_NAMES[] = { "FT8", "FT4", "WSPR", "OFF" };   // table MODE focus
+
+// Decoder grid (same order as GOLDENRADIO)
+struct DecTile { const char *name; const char *desc; int mode; };
+static const DecTile DEC_TILES[] =
+{
+  { "FT2",    "FT2 - very fast, 3.75 s (coming)",     -1 },
+  { "FT4",    "FT4 - faster, 7.5 s",                  DEC_FT4 },
+  { "FT8",    "FT8 - weak signals, 15 s",             DEC_FT8 },
+  { "WSPR",   "WSPR - beacons, 2 minutes",            DEC_WSPR },
+  { "JTTY",   "JTTY - not available",                 -1 },
+  { "CW",     "CW - Morse, automatic speed (coming)", -1 },
+  { "RTTY",   "RTTY - teletype (coming)",             -1 },
+  { "NAVTEX", "NAVTEX - notices to mariners (coming)",-1 },
+  { "SSTV",   "SSTV - pictures (phone /rx for now)",  -1 },
+  { "WEFAX",  "WEFAX - weather charts (phone /rx)",   -1 },
+};
+static int decTile = 2;
+
+// Settings grid
+struct SetTile { const char *name; const char *desc; bool enabled; };
+static const SetTile SET_TILES[] =
+{
+  { "DECODER", "DECODER - digital modes",        true },
+  { "MAP",     "MAP - spots world map (coming)", false },
+  { "IMAGES",  "IMAGES - saved pictures (coming)", false },
+  { "MEM",     "MEM - memories",                 true },
+  { "EIBI",    "EIBI - load broadcast schedule", true },
+  { "WIFI",    "WIFI - network mode",            true },
+  { "LIGHT",   "LIGHT - screen brightness",      true },
+  { "LOC",     "LOC - my locator",               true },
+  { "LANG",    "LANG - language (coming)",       false },
+  { "MORE",    "MORE - all settings",            true },
+};
+static int setTile = 0;
 
 static int currentHamBand()
 {
@@ -372,45 +414,149 @@ static void startDecoder(int mode, int band)
 void decoderScreenOpen()
 {
   if(decoderMode() != DEC_OFF) { currentCmd = CMD_DECODE; focus = F_LIST; return; }
-  pickIdx = 0;
   currentCmd = CMD_DECPICK;
 }
 
-static void drawTileIcon(int x, int y, int kind, uint16_t c)
+static void drawGlyph(int x, int y, const char *name, uint16_t c, uint16_t bg)
 {
-  // Simple glyphs: tone bars for FT8/FT4, a beacon for WSPR, a square for OFF
-  if(kind == 3) { spr.fillRect(x + 12, y + 8, 16, 16, c); return; }
-  if(kind == 2)
+  // x,y is the top-left of a 32x26 icon area
+  int cx = x + 16, cy = y + 13;
+  if(!strcmp(name, "FT8") || !strcmp(name, "FT4") || !strcmp(name, "FT2"))
   {
-    spr.fillTriangle(x + 20, y + 4, x + 12, y + 28, x + 28, y + 28, c);
-    spr.drawArc(x + 20, y + 8, 10, 8, 200, 340, c);
-    return;
+    int bars = name[2] == '8' ? 7 : name[2] == '4' ? 4 : 2;
+    for(int i = 0; i < bars; i++)
+    {
+      int h = 6 + ((i * 7 + bars) % 4) * 5;
+      spr.fillRect(x + 3 + i * (26 / bars), y + 24 - h, 26 / bars - 2, h, c);
+    }
   }
-  int bars = kind == 0 ? 8 : 4;
-  for(int i = 0; i < bars; i++)
+  else if(!strcmp(name, "WSPR"))
   {
-    int h = 6 + ((i * 7 + kind * 3) % 5) * 4;
-    spr.fillRect(x + 4 + i * (32 / bars), y + 28 - h, 32 / bars - 2, h, c);
+    spr.fillTriangle(cx, y + 6, cx - 7, y + 25, cx + 7, y + 25, c);
+    spr.drawArc(cx, y + 8, 12, 10, 210, 330, c);
+  }
+  else if(!strcmp(name, "CW")) { spr.fillRect(x + 3, cy - 2, 6, 4, c); spr.fillRect(x + 12, cy - 2, 16, 4, c); }
+  else if(!strcmp(name, "RTTY") || !strcmp(name, "JTTY") || !strcmp(name, "NAVTEX") || !strcmp(name, "EIBI"))
+  {
+    for(int i = 0; i < 4; i++) spr.fillRect(x + 4, y + 4 + i * 6, 24 - (i % 2) * 8, 3, c);
+  }
+  else if(!strcmp(name, "SSTV") || !strcmp(name, "IMAGES"))
+  {
+    spr.drawRect(x + 3, y + 3, 26, 20, c);
+    spr.fillTriangle(x + 5, y + 21, x + 13, y + 10, x + 20, y + 21, c);
+    spr.fillCircle(x + 22, y + 9, 3, c);
+  }
+  else if(!strcmp(name, "WEFAX") || !strcmp(name, "MAP"))
+  {
+    spr.drawCircle(cx, cy, 11, c);
+    spr.drawLine(cx - 11, cy, cx + 11, cy, c);
+    spr.drawEllipse(cx, cy, 5, 11, c);
+  }
+  else if(!strcmp(name, "DECODER"))
+  {
+    for(int i = 0; i < 5; i++) spr.fillRect(x + 4 + i * 5, y + 22 - (i * 3 % 7) * 2 - 6, 3, (i * 3 % 7) * 2 + 6, c);
+  }
+  else if(!strcmp(name, "MEM")) { spr.fillRect(x + 7, y + 4, 18, 20, c); spr.fillRect(x + 11, y + 4, 10, 6, bg); }
+  else if(!strcmp(name, "WIFI"))
+  {
+    for(int r = 4; r <= 12; r += 4) spr.drawArc(cx, y + 22, r, r - 2, 220, 320, c);
+    spr.fillCircle(cx, y + 22, 2, c);
+  }
+  else if(!strcmp(name, "LIGHT"))
+  {
+    spr.fillCircle(cx, cy, 6, c);
+    for(int a = 0; a < 8; a++)
+    {
+      float r = a * 0.785f;
+      spr.drawLine(cx + cosf(r) * 9, cy + sinf(r) * 9, cx + cosf(r) * 12, cy + sinf(r) * 12, c);
+    }
+  }
+  else if(!strcmp(name, "LOC"))
+  {
+    spr.fillCircle(cx, y + 10, 7, c);
+    spr.fillTriangle(cx - 6, y + 13, cx + 6, y + 13, cx, y + 25, c);
+    spr.fillCircle(cx, y + 10, 3, bg);
+  }
+  else if(!strcmp(name, "LANG")) text("Aa", cx, cy, c, &lgfx::fonts::FreeSansBold9pt7b, MC_DATUM);
+  else { for(int i = -1; i <= 1; i++) spr.fillCircle(cx + i * 8, cy, 3, c); }
+}
+
+// 5x2 grid of icon tiles with a title line, like the GOLDENRADIO menus
+static void drawTileGrid(const char *title, const char *const *names, const bool *enabled, int sel)
+{
+  spr.fillSprite(G_BG);
+  text(title, 6, 3, G_YELLOW, FONT_SMALL);
+  for(int i = 0; i < 10; i++)
+  {
+    int x = 4 + (i % 5) * 63, y = 22 + (i / 5) * 64;
+    bool s = i == sel, en = enabled[i];
+    uint16_t fill = s ? G_ORANGE : en ? GC(40, 170, 230) : GC(60, 100, 150);
+    spr.fillRoundRect(x, y, 59, 60, 7, fill);
+    spr.drawRoundRect(x, y, 59, 60, 7, s ? G_YELLOW : G_EDGE);
+    uint16_t box = s ? GC(255, 196, 100) : en ? GC(95, 215, 250) : GC(90, 130, 175);
+    spr.fillRoundRect(x + 10, y + 5, 39, 32, 5, box);
+    drawGlyph(x + 13, y + 8, names[i], s ? GC(120, 50, 0) : en ? GC(0, 70, 140) : GC(50, 70, 100), box);
+    text(names[i], x + 29, y + 46, s ? GC(30, 20, 0) : en ? G_WHITE : G_DIM, FONT_DEFAULT, TC_DATUM);
   }
 }
 
 static void drawPicker()
 {
+  const char *names[10]; bool en[10];
+  for(int i = 0; i < 10; i++) { names[i] = DEC_TILES[i].name; en[i] = DEC_TILES[i].mode > 0; }
+  drawTileGrid(DEC_TILES[decTile].desc, names, en, decTile);
+  if(!clockAvailable() && DEC_TILES[decTile].mode > 0)
+    text("Clock not set: connect Wi-Fi or open /rx", 160, 140, G_YELLOW, FONT_DEFAULT, TC_DATUM);
+  hintBar(DEC_TILES[decTile].name, "SELECT", "BACK");
+}
+
+static void drawSettingsGrid()
+{
+  const char *names[10]; bool en[10];
+  for(int i = 0; i < 10; i++) { names[i] = SET_TILES[i].name; en[i] = SET_TILES[i].enabled; }
+  drawTileGrid(SET_TILES[setTile].desc, names, en, setTile);
+  hintBar(SET_TILES[setTile].name, "SELECT", "BACK");
+}
+
+//
+// Locator editor
+//
+static char locEdit[7];
+static int locPos = 0;
+
+static const char *locChars(int pos)
+{
+  if(pos < 2) return "ABCDEFGHIJKLMNOPQR";
+  if(pos < 4) return "0123456789";
+  return " ABCDEFGHIJKLMNOPQRSTUVWX";
+}
+
+static void locatorOpen()
+{
+  const char *cur = myLocator();
+  strcpy(locEdit, *cur ? cur : "LM23  ");
+  for(int i = strlen(locEdit); i < 6; i++) locEdit[i] = ' ';
+  locEdit[6] = 0;
+  locPos = 0;
+  currentCmd = CMD_LOCEDIT;
+}
+
+static void drawLocator()
+{
   spr.fillSprite(G_BG);
-  text(PICK_DESC[pickIdx], 6, 6, G_YELLOW, FONT_SMALL);
-  for(int i = 0; i < 4; i++)
+  text("LOC - my locator (Maidenhead)", 6, 3, G_YELLOW, FONT_SMALL);
+  for(int i = 0; i < 6; i++)
   {
-    int x = 10 + i * 76, y = 34;
-    bool sel = i == pickIdx;
-    spr.fillRoundRect(x, y, 70, 82, 8, sel ? G_ORANGE : GC(40, 170, 230));
-    spr.drawRoundRect(x, y, 70, 82, 8, sel ? G_YELLOW : G_EDGE);
-    spr.fillRoundRect(x + 13, y + 8, 44, 40, 6, sel ? GC(255, 190, 90) : GC(90, 210, 250));
-    drawTileIcon(x + 15, y + 12, i, sel ? GC(120, 50, 0) : GC(0, 70, 140));
-    text(PICK_NAMES[i], x + 35, y + 60, sel ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, TC_DATUM);
+    int x = 22 + i * 47, y = 40;
+    bool s = i == locPos;
+    spr.fillRoundRect(x, y, 40, 48, 6, s ? G_ORANGE : G_CHIP);
+    spr.drawRoundRect(x, y, 40, 48, 6, s ? G_YELLOW : G_EDGE);
+    char ch[2] = { locEdit[i] == ' ' ? '-' : locEdit[i], 0 };
+    text(ch, x + 20, y + 24, s ? GC(30, 20, 0) : G_WHITE, &lgfx::fonts::FreeSansBold18pt7b, MC_DATUM);
   }
-  if(!clockAvailable())
-    text("Clock not set: connect Wi-Fi or open /rx on your phone", 160, 128, G_YELLOW, FONT_DEFAULT, TC_DATUM);
-  hintBar("START", "SELECT", "BACK");
+  text("Used for km and beam heading in the decoder table.", 160, 102, G_DIM, FONT_DEFAULT, TC_DATUM);
+  text("Last two characters are optional (leave as -).", 160, 114, G_DIM, FONT_DEFAULT, TC_DATUM);
+  hintBar(locPos < 5 ? "NEXT" : "SAVE", "CHANGE", "CANCEL");
 }
 
 static uint16_t messageColor(const char *msg)
@@ -548,15 +694,30 @@ static void drawTable()
 
 void drawDecoderScreen()
 {
-  if(currentCmd == CMD_DECPICK) drawPicker();
-  else drawTable();
+  switch(currentCmd)
+  {
+    case CMD_DECPICK: drawPicker(); break;
+    case CMD_GSET:    drawSettingsGrid(); break;
+    case CMD_LOCEDIT: drawLocator(); break;
+    default:          drawTable(); break;
+  }
+}
+
+void goldenSettingsOpen()
+{
+  currentCmd = CMD_GSET;
 }
 
 bool decoderScreenRotate(uint16_t cmd, int16_t enc)
 {
-  if(cmd == CMD_DECPICK)
+  if(cmd == CMD_DECPICK) { decTile = wrapIdx(decTile, enc, 0, 9); return true; }
+  if(cmd == CMD_GSET)    { setTile = wrapIdx(setTile, enc, 0, 9); return true; }
+  if(cmd == CMD_LOCEDIT)
   {
-    pickIdx = wrapIdx(pickIdx, enc, 0, 3);
+    const char *set = locChars(locPos);
+    const char *p = strchr(set, locEdit[locPos]);
+    int idx = p ? p - set : 0;
+    locEdit[locPos] = set[wrapIdx(idx, enc, 0, strlen(set) - 1)];
     return true;
   }
   switch(focus)
@@ -584,8 +745,36 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
   }
   if(cmd == CMD_DECPICK)
   {
-    if(pickIdx == 3) { decoderSetMode("off"); currentCmd = CMD_NONE; }
-    else startDecoder(pickIdx + 1, -1);
+    int m = DEC_TILES[decTile].mode;
+    if(m > 0) startDecoder(m, -1);
+    else statusShow(DEC_TILES[decTile].name, "Not available yet");
+    return true;
+  }
+  if(cmd == CMD_GSET)
+  {
+    switch(setTile)
+    {
+      case 0: decoderScreenOpen(); break;
+      case 3: menuIdx = 7; currentCmd = CMD_MENU; clickHandler(CMD_MENU, false); break;   // Memory
+      case 4: settingsIdx = 18; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Load EiBi
+      case 5: settingsIdx = 23; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Wi-Fi
+      case 6: currentCmd = CMD_BRT; break;
+      case 7: locatorOpen(); break;
+      case 9: settingsIdx = 0; currentCmd = CMD_SETTINGS; break;
+      default: statusShow(SET_TILES[setTile].name, "Coming in a later update"); break;
+    }
+    return true;
+  }
+  if(cmd == CMD_LOCEDIT)
+  {
+    if(locPos < 5) { locPos++; return true; }
+    char g6[7];
+    strcpy(g6, locEdit);
+    for(int i = 5; i >= 0 && g6[i] == ' '; i--) g6[i] = 0;
+    if(strlen(g6) == 5) g6[4] = 0;   // a single subsquare letter is not valid
+    setMyLocator(g6);
+    statusShow("Locator saved", g6);
+    currentCmd = CMD_NONE;
     return true;
   }
   switch(focus)
@@ -627,7 +816,8 @@ bool goldenTick()
   bool want = !sleepOn() && !waterfallBlocked && currentCmd != CMD_SCAN &&
               (uiLayoutIdx == UI_GOLDEN || currentCmd == CMD_DECODE);
   specEnable(want);
-  bool redraw = specTick() && (currentCmd != CMD_DECPICK);
+  bool redraw = specTick() && currentCmd != CMD_DECPICK && currentCmd != CMD_GSET &&
+                currentCmd != CMD_LOCEDIT;
 
   // Decoder table: refresh on new results and once a second for clock/progress
   if(currentCmd == CMD_DECODE)

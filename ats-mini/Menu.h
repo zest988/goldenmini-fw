@@ -27,7 +27,8 @@
 #define CMD_SCAN       0x1B00 // |
 #define CMD_SQUELCH    0x1C00 // |
 #define CMD_DECODE     0x1D00 // | Decoder table (full screen)
-#define CMD_DECPICK    0x1E00 //-+ Decoder picker (full screen)
+#define CMD_DECPICK    0x1E00 // | Decoder picker (full screen)
+#define CMD_GSET       0x1F00 //-+ Settings tile grid (full screen)
 #define CMD_SETTINGS   0x2000 //-SETTINGS MODE starts here
 #define CMD_BRT        0x2100 // |
 #define CMD_CAL        0x2200 // |
@@ -53,6 +54,7 @@
 #define CMD_OFFTIMER   0x3600 // |
 #define CMD_ANTCAP     0x3700 // |
 #define CMD_ENC_ACCEL  0x3800 // |
+#define CMD_LOCEDIT    0x3A00 // Locator editor (full screen)
 #define CMD_AMP_CLASS  0x3900 //-+
 
 // UI Layouts
@@ -103,6 +105,8 @@ typedef struct
 
 extern Band bands[];
 extern uint8_t memoryIdx;
+extern int8_t menuIdx;
+extern int8_t settingsIdx;
 extern const UTCOffset utcOffsets[];
 extern const char *bandModeDesc[];
 extern const FMRegion fmRegions[];

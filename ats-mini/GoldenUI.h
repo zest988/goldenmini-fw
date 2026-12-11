@@ -8,6 +8,7 @@ void drawLayoutGolden();
 void drawDecoderScreen();                 // CMD_DECPICK and CMD_DECODE
 
 void decoderScreenOpen();                 // from the main menu
+void goldenSettingsOpen();                // tile grid replacing the Settings list
 bool decoderScreenRotate(uint16_t cmd, int16_t enc);
 bool decoderScreenClick(uint16_t cmd, bool shortPress);
 

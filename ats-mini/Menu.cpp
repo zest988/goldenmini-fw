@@ -1396,7 +1396,7 @@ static void clickMenu(int cmd, bool shortPress)
     case MENU_BW:       currentCmd = CMD_BANDWIDTH; break;
     case MENU_AGC_ATT:  currentCmd = CMD_AGC;       break;
     case MENU_BAND:     currentCmd = CMD_BAND;      break;
-    case MENU_SETTINGS: currentCmd = CMD_SETTINGS;  break;
+    case MENU_SETTINGS: goldenSettingsOpen();       break;
     case MENU_DECODER:  decoderScreenOpen();        break;
     case MENU_SQUELCH:  currentCmd = CMD_SQUELCH;   break;
     case MENU_VOLUME:   clickVolumeMenu(shortPress);break;
@@ -1533,7 +1533,9 @@ bool doSideBar(uint16_t cmd, int16_t enc, int16_t enca)
     case CMD_UPDATEFW:   updateFwIdx = wrap_range(updateFwIdx, scrollDirection * enc, 0, LAST_ITEM(updateFwActions));break;
     case CMD_ABOUT:      doAbout(enc);break;
     case CMD_DECODE:
-    case CMD_DECPICK:    return(decoderScreenRotate(cmd, scrollDirection * enc));
+    case CMD_DECPICK:
+    case CMD_GSET:
+    case CMD_LOCEDIT:    return(decoderScreenRotate(cmd, scrollDirection * enc));
     default:             return(false);
   }
 
@@ -1568,7 +1570,9 @@ bool clickHandler(uint16_t cmd, bool shortPress)
     case CMD_FREQ:     return(clickFreq(shortPress));
     case CMD_DATETIME: clickDateTime(shortPress);break;
     case CMD_DECODE:
-    case CMD_DECPICK:  return(decoderScreenClick(cmd, shortPress));
+    case CMD_DECPICK:
+    case CMD_GSET:
+    case CMD_LOCEDIT:  return(decoderScreenClick(cmd, shortPress));
     default:           return(false);
   }
 
