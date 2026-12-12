@@ -1537,7 +1537,9 @@ bool doSideBar(uint16_t cmd, int16_t enc, int16_t enca)
     case CMD_GSET:
     case CMD_LOCEDIT:
     case CMD_MAP:
-    case CMD_IMAGES:     return(decoderScreenRotate(cmd, scrollDirection * enc));
+    case CMD_IMAGES:
+    case CMD_WIFI:
+    case CMD_INFO:       return(decoderScreenRotate(cmd, scrollDirection * enc));
     default:             return(false);
   }
 
@@ -1576,7 +1578,9 @@ bool clickHandler(uint16_t cmd, bool shortPress)
     case CMD_GSET:
     case CMD_LOCEDIT:
     case CMD_MAP:
-    case CMD_IMAGES:   return(decoderScreenClick(cmd, shortPress));
+    case CMD_IMAGES:
+    case CMD_WIFI:
+    case CMD_INFO:     return(decoderScreenClick(cmd, shortPress));
     default:           return(false);
   }
 

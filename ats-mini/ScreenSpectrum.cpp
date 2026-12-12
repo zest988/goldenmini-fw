@@ -31,9 +31,10 @@ static inline uint16_t rgb565(int r, int g, int b)
 static void buildPalette()
 {
   // Deep blue -> cyan -> white -> yellow -> red, like a classic SDR waterfall on a blue screen
+  // Royal blue background with light-blue to white signals, like GOLDENRADIO
   static const uint8_t stops[][4] = {
-    {  0,   0,  40, 140 }, { 20,   0,  90, 210 }, { 36,  40, 200, 255 },
-    { 48, 230, 250, 255 }, { 56, 255, 225,  40 }, { 63, 255,  60,  40 } };
+    {  0,  20,  52, 160 }, { 22,  28,  70, 200 }, { 36,  70, 130, 235 },
+    { 48, 150, 200, 255 }, { 56, 220, 238, 255 }, { 63, 255, 255, 255 } };
   for(int i = 0; i < 64; i++)
   {
     int s = 0;
@@ -124,7 +125,7 @@ bool specTick()
 
 void specDraw(int x, int y, int w, int h, int traceH, int maxHz)
 {
-  if(!rows) { spr.fillRect(x, y, w, h, rgb565(0, 40, 140)); return; }
+  if(!rows) { spr.fillRect(x, y, w, h, rgb565(20, 52, 160)); return; }
   float binsPerPx = (maxHz / (AUDIO_RATE / (float)NFFT)) / w;
   int wfY = y + traceH, wfH = h - traceH;
 
@@ -143,7 +144,7 @@ void specDraw(int x, int y, int w, int h, int traceH, int maxHz)
   if(wfH > SPEC_ROWS) spr.fillRect(x, wfY + SPEC_ROWS, w, wfH - SPEC_ROWS, palette[0]);
 
   if(traceH <= 0) return;
-  spr.fillRect(x, y, w, traceH, rgb565(0, 40, 140));
+  spr.fillRect(x, y, w, traceH, rgb565(24, 64, 180));
   float span = fmaxf(topDb - floorDb, 10.0f);
   int prevY = -1;
   for(int px = 0; px < w; px++)
@@ -152,7 +153,7 @@ void specDraw(int x, int y, int w, int h, int traceH, int maxHz)
     if(b >= SPEC_BINS) b = SPEC_BINS - 1;
     float v = (trace[b] - floorDb) / span;
     int ty = y + traceH - 1 - (int)(fminf(fmaxf(v, 0.0f), 1.0f) * (traceH - 2));
-    if(prevY >= 0) spr.drawLine(x + px - 1, prevY, x + px, ty, rgb565(120, 255, 230));
+    if(prevY >= 0) spr.drawLine(x + px - 1, prevY, x + px, ty, rgb565(235, 245, 255));
     prevY = ty;
   }
 }

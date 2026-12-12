@@ -14,6 +14,10 @@
 
 #include <time.h>
 #include <esp_system.h>
+#include <WiFi.h>
+#include <esp_mac.h>
+#include <esp_heap_caps.h>
+#include <Preferences.h>
 
 static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
 {
@@ -21,10 +25,10 @@ static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
 }
 
 // Palette sampled from the GOLDENRADIO screens
-static constexpr uint16_t G_BG      = GC(  0,  42, 140);
-static constexpr uint16_t G_BAR     = GC(  6,  30,  96);
+static constexpr uint16_t G_BG      = GC( 24,  70, 190);
+static constexpr uint16_t G_BAR     = GC( 10,  38, 120);
 static constexpr uint16_t G_TABLE   = GC(  6,  18,  52);
-static constexpr uint16_t G_CHIP    = GC( 24,  96, 190);
+static constexpr uint16_t G_CHIP    = GC( 70, 160, 240);
 static constexpr uint16_t G_EDGE    = GC(110, 230, 255);
 static constexpr uint16_t G_WHITE   = GC(240, 250, 255);
 static constexpr uint16_t G_YELLOW  = GC(255, 218,  60);
@@ -324,7 +328,7 @@ void drawLayoutGolden()
 
   // Knob/button hints
   if(currentCmd == CMD_NONE || currentCmd == CMD_TUNE)
-    hintBar("MENU", getCurrentStep()->desc, "SLEEP");
+    hintBar("COMMAND", getCurrentStep()->desc, "SLEEP");
   else if(currentCmd == CMD_FREQ)
     hintBar("NEXT", "DIGIT", "EXIT");
   else
@@ -395,7 +399,7 @@ static const SetTile SET_TILES[] =
   { "LIGHT",   "LIGHT - screen brightness",      true },
   { "LOC",     "LOC - my locator",               true },
   { "LANG",    "LANG - language (coming)",       false },
-  { "MORE",    "MORE - all settings",            true },
+  { "INFO",    "INFO - radio information",       true },
 };
 static int setTile = 0;
 
@@ -568,21 +572,34 @@ static void drawGlyph(int x, int y, const char *name, uint16_t c, uint16_t bg)
 }
 
 // 5x2 grid of icon tiles with a title line, like the GOLDENRADIO menus
+// Icon colour per tile, like the coloured GOLDENRADIO icons
+static uint16_t glyphColor(const char *n)
+{
+  if(!strcmp(n, "MAP") || !strcmp(n, "MEM") || !strcmp(n, "CW") || !strcmp(n, "RTTY")) return GC(30, 150, 60);
+  if(!strcmp(n, "IMAGES") || !strcmp(n, "SSTV")) return GC(230, 120, 20);
+  if(!strcmp(n, "LIGHT") || !strcmp(n, "WSPR")) return GC(235, 150, 0);
+  if(!strcmp(n, "LOC")) return GC(220, 40, 40);
+  if(!strcmp(n, "LANG")) return GC(200, 30, 60);
+  if(!strcmp(n, "WEFAX") || !strcmp(n, "NAVTEX")) return GC(20, 110, 170);
+  return GC(25, 90, 200);
+}
+
 static void drawTileGrid(const char *title, const char *const *names, const bool *enabled, int sel)
 {
   spr.fillSprite(G_BG);
-  text(title, 6, 3, G_YELLOW, FONT_SMALL);
+  spr.fillRect(0, 0, 320, 18, G_BAR);
+  text(title, 6, 2, G_YELLOW, FONT_SMALL);
   for(int i = 0; i < 10; i++)
   {
     int x = 4 + (i % 5) * 63, y = 22 + (i / 5) * 64;
     bool s = i == sel, en = enabled[i];
-    uint16_t fill = s ? G_ORANGE : en ? GC(40, 170, 230) : GC(60, 100, 150);
-    spr.fillRoundRect(x, y, 59, 60, 7, fill);
-    spr.drawRoundRect(x, y, 59, 60, 7, s ? G_YELLOW : G_EDGE);
-    uint16_t box = s ? GC(255, 196, 100) : en ? GC(95, 215, 250) : GC(90, 130, 175);
-    spr.fillRoundRect(x + 10, y + 5, 39, 32, 5, box);
-    drawGlyph(x + 13, y + 8, names[i], s ? GC(120, 50, 0) : en ? GC(0, 70, 140) : GC(50, 70, 100), box);
-    text(names[i], x + 29, y + 46, s ? GC(30, 20, 0) : en ? G_WHITE : G_DIM, FONT_DEFAULT, TC_DATUM);
+    uint16_t fill = s ? GC(255, 196, 40) : en ? GC(60, 150, 240) : GC(70, 100, 150);
+    spr.fillRoundRect(x, y, 59, 60, 6, fill);
+    spr.drawRoundRect(x, y, 59, 60, 6, s ? GC(255, 240, 160) : GC(150, 215, 255));
+    uint16_t box = s ? GC(255, 236, 170) : en ? GC(225, 245, 255) : GC(150, 170, 200);
+    spr.fillRoundRect(x + 11, y + 5, 37, 32, 5, box);
+    drawGlyph(x + 13, y + 8, names[i], en ? glyphColor(names[i]) : GC(90, 100, 120), box);
+    text(names[i], x + 29, y + 46, s ? GC(30, 20, 0) : en ? G_WHITE : GC(170, 185, 210), FONT_DEFAULT, TC_DATUM);
   }
 }
 
@@ -1028,6 +1045,455 @@ static void drawMap()
   hintBar("PERIOD", "ZOOM", "BACK");
 }
 
+//
+// INFO pages
+//
+extern const char *const wifiModeDesc[];
+static int infoPage = 0;
+static constexpr int INFO_PAGES = 5;
+
+static void infoRow(int row, const char *label, const char *value)
+{
+  int y = 20 + row * 21;
+  spr.fillRect(2, y, 316, 19, row % 2 ? GC(20, 60, 170) : GC(30, 80, 200));
+  text(label, 8, y + 5, G_YELLOW, FONT_DEFAULT);
+  text(value, 112, y + 5, G_WHITE, FONT_DEFAULT);
+}
+
+static void drawInfo()
+{
+  spr.fillSprite(G_BG);
+  spr.fillRect(0, 0, 320, 18, G_BAR);
+  spr.fillCircle(9, 9, 7, G_YELLOW);
+  spr.fillCircle(9, 9, 4, G_BAR);
+  text("GoldenMini", 21, 2, G_WHITE, FONT_SMALL);
+  static const char *const titles[] = { "PRODUCT", "NETWORK", "RADIO", "MEMORY", "DECODERS" };
+  char buf[48];
+  snprintf(buf, sizeof(buf), "%s  %d/%d", titles[infoPage], infoPage + 1, INFO_PAGES);
+  text(buf, 316, 2, G_YELLOW, FONT_SMALL, TR_DATUM);
+  switch(infoPage)
+  {
+    case 0:
+    {
+      uint8_t mac[6];
+      esp_read_mac(mac, ESP_MAC_WIFI_STA);
+      infoRow(0, "MODEL", "GOLDENMINI  ATS MINI V4");
+      snprintf(buf, sizeof(buf), "ats-mini %d.%02d", VER_APP / 100, VER_APP % 100);
+      infoRow(1, "FIRMWARE", buf);
+      infoRow(2, "BUILD", __DATE__ " " __TIME__);
+      snprintf(buf, sizeof(buf), "MINI-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+      infoRow(3, "DEVICE ID", buf);
+      infoRow(4, "DISPLAY", "320 x 170");
+      infoRow(5, "RECEIVER", "SI4732 + ESP32-S3");
+      break;
+    }
+    case 1:
+    {
+      int st = getWiFiStatus();
+      infoRow(0, "MODE", wifiModeDesc[wifiModeIdx]);
+      infoRow(1, "STATUS", st == 2 ? "CONNECTED" : st == 1 ? "AP CLIENT" : st == 0 ? "OFF" : "NOT CONNECTED");
+      infoRow(2, "NETWORK", WiFi.status() == WL_CONNECTED ? WiFi.SSID().c_str() : "-");
+      infoRow(3, "IP", WiFi.status() == WL_CONNECTED ? getWiFiIPAddress() : "-");
+      infoRow(4, "ACCESS POINT", (WiFi.getMode() & WIFI_AP) ? "192.168.4.1" : "off");
+      snprintf(buf, sizeof(buf), "%s.local", receiverHostname(receiverName).c_str());
+      infoRow(5, "HOSTNAME", buf);
+      break;
+    }
+    case 2:
+    {
+      char f[16], unit[4];
+      freqText(f, sizeof(f), unit);
+      snprintf(buf, sizeof(buf), "%s %s  %s", f, unit, bandModeDesc[currentMode]);
+      infoRow(0, "FREQUENCY", buf);
+      infoRow(1, "BAND", getCurrentBand()->bandName);
+      snprintf(buf, sizeof(buf), "%u dBuV  SNR %u dB", rssi, snr);
+      infoRow(2, "SIGNAL", buf);
+      snprintf(buf, sizeof(buf), "%u", volume);
+      infoRow(3, "VOLUME", buf);
+      float v = batteryMonitor();
+      snprintf(buf, sizeof(buf), "%.2f V", v);
+      infoRow(4, "BATTERY", buf);
+      AudioStats a = audioStats();
+      snprintf(buf, sizeof(buf), a.running ? "%.1f dBFS" : "stopped", a.rmsDbfs);
+      infoRow(5, "GPIO11 AUDIO", buf);
+      break;
+    }
+    case 3:
+    {
+      snprintf(buf, sizeof(buf), "%u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+      infoRow(0, "RAM", buf);
+      snprintf(buf, sizeof(buf), "%u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+      infoRow(1, "PSRAM", buf);
+      snprintf(buf, sizeof(buf), "%u MHz", (unsigned)getCpuFrequencyMhz());
+      infoRow(2, "CPU", buf);
+      uint32_t up = millis() / 1000;
+      snprintf(buf, sizeof(buf), "%luh %02lum %02lus", (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60), (unsigned long)(up % 60));
+      infoRow(3, "UPTIME", buf);
+      utcText(buf, sizeof(buf), true);
+      infoRow(4, "UTC CLOCK", clockAvailable() ? buf : "not set");
+      infoRow(5, "LOCATOR", *myLocator() ? myLocator() : "not set (LOC)");
+      break;
+    }
+    case 4:
+    {
+      static const char *const names[] = { "OFF", "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV" };
+      infoRow(0, "DECODER", names[decoderMode()]);
+      snprintf(buf, sizeof(buf), "%u", (unsigned)decoderLogCount());
+      infoRow(1, "LOGGED SPOTS", buf);
+      snprintf(buf, sizeof(buf), "%u bytes", (unsigned)decoderTextLogSize());
+      infoRow(2, "TEXT LOG", buf);
+      snprintf(buf, sizeof(buf), "%d", sstvImageCount());
+      infoRow(3, "SSTV PICTURES", buf);
+      infoRow(4, "EXPORT", "http://radio/rx  CSV, text");
+      infoRow(5, "SOURCE", "github.com/zest988/goldenmini-fw");
+      break;
+    }
+  }
+  hintBar("MORE", "PAGE", "BACK");
+}
+
+//
+// Wi-Fi setup: status, scan, saved networks, on-screen keyboard
+//
+enum WifiPage { W_MAIN, W_SCAN, W_SAVED, W_INFO, W_KEYS };
+static WifiPage wifiPage = W_MAIN;
+static int wifiSel = 0;
+static bool scanning = false;
+static int scanCount = 0;
+static struct { char ssid[33]; int rssi; bool open; } scanList[16];
+static char keySsid[33];
+static char keyText[64];
+static int keySel = 0;
+static bool keyCaps = false, keySyms = false;
+static int forgetArmed = -1;
+static char wifiNote[40] = "";
+
+static void savedNetworks(char ssids[3][33])
+{
+  Preferences p;
+  for(int i = 0; i < 3; i++) ssids[i][0] = 0;
+  if(!p.begin("network", true, STORAGE_PARTITION)) return;
+  for(int i = 0; i < 3; i++)
+  {
+    char key[16];
+    snprintf(key, sizeof(key), "wifissid%d", i + 1);
+    strncpy(ssids[i], p.getString(key, "").c_str(), 32);
+    ssids[i][32] = 0;
+  }
+  p.end();
+}
+
+static void saveNetwork(const char *ssid, const char *pass)
+{
+  char cur[3][33];
+  savedNetworks(cur);
+  int slot = -1;
+  for(int i = 0; i < 3 && slot < 0; i++) if(!strcmp(cur[i], ssid)) slot = i;
+  for(int i = 0; i < 3 && slot < 0; i++) if(!cur[i][0]) slot = i;
+  Preferences p;
+  if(!p.begin("network", false, STORAGE_PARTITION)) return;
+  if(slot < 0)
+  {
+    // All three used: drop the oldest (slot 3) and put the new one first
+    for(int i = 2; i > 0; i--)
+    {
+      char a[16], b[16];
+      snprintf(a, sizeof(a), "wifissid%d", i + 1); snprintf(b, sizeof(b), "wifissid%d", i);
+      p.putString(a, p.getString(b, ""));
+      snprintf(a, sizeof(a), "wifipass%d", i + 1); snprintf(b, sizeof(b), "wifipass%d", i);
+      p.putString(a, p.getString(b, ""));
+    }
+    slot = 0;
+  }
+  char key[16];
+  snprintf(key, sizeof(key), "wifissid%d", slot + 1);
+  p.putString(key, ssid);
+  snprintf(key, sizeof(key), "wifipass%d", slot + 1);
+  p.putString(key, pass);
+  p.end();
+  // Make sure the radio actually tries to join networks
+  if(wifiModeIdx == NET_OFF || wifiModeIdx == NET_AP_ONLY || wifiModeIdx == NET_SYNC)
+  {
+    wifiModeIdx = NET_AP_CONNECT;
+    prefsRequestSave(SAVE_SETTINGS);
+  }
+  netInit(wifiModeIdx);
+}
+
+static void forgetNetwork(int slot)
+{
+  Preferences p;
+  if(!p.begin("network", false, STORAGE_PARTITION)) return;
+  char key[16];
+  snprintf(key, sizeof(key), "wifissid%d", slot + 1);
+  p.putString(key, "");
+  snprintf(key, sizeof(key), "wifipass%d", slot + 1);
+  p.putString(key, "");
+  p.end();
+}
+
+void wifiOpen()
+{
+  wifiPage = W_MAIN;
+  wifiSel = 0;
+  wifiNote[0] = 0;
+  currentCmd = CMD_WIFI;
+}
+
+static void startScan()
+{
+  if(WiFi.getMode() == WIFI_MODE_NULL) WiFi.mode(WIFI_STA);
+  WiFi.scanDelete();
+  WiFi.scanNetworks(true, false);
+  scanning = true;
+  scanCount = 0;
+  wifiSel = 0;
+  wifiPage = W_SCAN;
+}
+
+static void pollScan()
+{
+  if(!scanning) return;
+  int n = WiFi.scanComplete();
+  if(n == WIFI_SCAN_RUNNING) return;
+  scanning = false;
+  scanCount = 0;
+  for(int i = 0; i < n && scanCount < 16; i++)
+  {
+    String s = WiFi.SSID(i);
+    if(!s.length()) continue;
+    bool dup = false;
+    for(int k = 0; k < scanCount && !dup; k++) dup = !strcmp(scanList[k].ssid, s.c_str());
+    if(dup) continue;
+    strncpy(scanList[scanCount].ssid, s.c_str(), 32);
+    scanList[scanCount].ssid[32] = 0;
+    scanList[scanCount].rssi = WiFi.RSSI(i);
+    scanList[scanCount].open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    scanCount++;
+  }
+  WiFi.scanDelete();
+}
+
+// Keyboard layout (rows of keys); the last row holds the special keys
+static const char *const KEYS_LOWER[] = { "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm.@_" };
+static const char *const KEYS_UPPER[] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM.@_" };
+static const char *const KEYS_SYMS[]  = { "1234567890", "!#$%&*()=+", "/\\:;'\"<>?^", "[]{}|~`,.," };
+static const char *const SPECIAL[] = { "ABC", "#+=", "SPACE", "DEL", "OK" };
+static constexpr int KEY_COUNT = 40 + 5;
+
+static void drawKeyboard()
+{
+  spr.fillSprite(G_BG);
+  spr.fillRect(0, 0, 320, 18, G_BAR);
+  text("PASSWORD", 6, 2, G_YELLOW, FONT_SMALL);
+  text(keySsid, 316, 2, G_WHITE, FONT_SMALL, TR_DATUM);
+  spr.fillRect(4, 21, 312, 17, GC(10, 30, 90));
+  spr.drawRect(4, 21, 312, 17, G_EDGE);
+  char shown[70];
+  snprintf(shown, sizeof(shown), "%s_", keyText);
+  text(shown, 8, 25, G_YELLOW, FONT_DEFAULT);
+  char cnt[12];
+  snprintf(cnt, sizeof(cnt), "%d/63", (int)strlen(keyText));
+  text(cnt, 312, 25, G_DIM, FONT_DEFAULT, TR_DATUM);
+  const char *const *rows = keySyms ? KEYS_SYMS : keyCaps ? KEYS_UPPER : KEYS_LOWER;
+  for(int r = 0; r < 4; r++)
+    for(int c = 0; c < 10; c++)
+    {
+      int idx = r * 10 + c, x = 4 + c * 31, y = 42 + r * 21;
+      bool s = idx == keySel;
+      spr.fillRoundRect(x, y, 29, 19, 3, s ? G_ORANGE : GC(60, 150, 240));
+      char k[2] = { rows[r][c], 0 };
+      text(k, x + 15, y + 10, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, MC_DATUM);
+    }
+  static const int SW[] = { 50, 50, 98, 50, 56 };
+  int x = 4;
+  for(int i = 0; i < 5; i++)
+  {
+    bool s = 40 + i == keySel;
+    uint16_t fill = s ? G_ORANGE : i == 4 ? GC(40, 170, 80) : i == 3 ? GC(200, 70, 60) : GC(30, 90, 190);
+    spr.fillRoundRect(x, 127, SW[i] - 2, 21, 3, fill);
+    text(SPECIAL[i], x + SW[i] / 2 - 1, 138, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, MC_DATUM);
+    x += SW[i];
+  }
+  hintBar("KEY", "SELECT", "BACK");
+}
+
+static void drawWifi()
+{
+  pollScan();
+  if(wifiPage == W_KEYS) { drawKeyboard(); return; }
+  spr.fillSprite(G_BG);
+  spr.fillRect(0, 0, 320, 18, G_BAR);
+  int st = getWiFiStatus();
+  bool connected = WiFi.status() == WL_CONNECTED;
+  const char *titles[] = { "WI-FI", "FIND NETWORKS", "SAVED NETWORKS", "NETWORK INFO" };
+  text(titles[wifiPage], 6, 2, G_YELLOW, FONT_SMALL);
+  text(connected ? "CONNECTED" : st == 0 ? "WI-FI OFF" : "NOT CONNECTED", 316, 2, connected ? G_GREEN : G_YELLOW, FONT_SMALL, TR_DATUM);
+  char saved[3][33];
+  savedNetworks(saved);
+  int nsaved = 0;
+  for(int i = 0; i < 3; i++) if(saved[i][0]) nsaved++;
+  char buf[64];
+
+  if(wifiPage == W_MAIN)
+  {
+    if(connected)
+    {
+      text(WiFi.SSID().c_str(), 8, 24, G_WHITE, FONT_SMALL);
+      char t[12];
+      utcText(t, sizeof(t), false);
+      snprintf(buf, sizeof(buf), "IP %s   UTC TIME: %s", getWiFiIPAddress(), clockAvailable() ? t : "--");
+      text(buf, 8, 44, G_WHITE, FONT_DEFAULT);
+    }
+    else
+    {
+      text(nsaved ? "Not connected to a network." : "No saved networks.", 8, 24, G_WHITE, FONT_SMALL);
+      text(nsaved ? "Mode: " : "Press FIND NETWORKS.", 8, 44, G_WHITE, FONT_DEFAULT);
+      if(nsaved) text(wifiModeDesc[wifiModeIdx], 44, 44, G_WHITE, FONT_DEFAULT);
+    }
+    snprintf(buf, sizeof(buf), "SAVED NETWORKS: %d / 3", nsaved);
+    text(buf, 8, 56, G_WHITE, FONT_DEFAULT);
+    if(wifiNote[0]) text(wifiNote, 316, 56, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+    static const char *const btn[] = { "FIND NETWORKS", "SAVED", "NETWORK INFO" };
+    for(int i = 0; i < 3; i++)
+    {
+      int x = i == 2 ? 6 : 6 + i * 157, y = i == 2 ? 106 : 72, w = i == 2 ? 308 : 151;
+      bool s = i == wifiSel;
+      spr.fillRoundRect(x, y, w, 28, 4, s ? G_ORANGE : i == 1 ? GC(40, 170, 80) : GC(60, 150, 240));
+      text(btn[i], x + w / 2, y + 14, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, MC_DATUM);
+    }
+    hintBar("OPEN", "SELECT", "BACK");
+    return;
+  }
+  if(wifiPage == W_SCAN)
+  {
+    if(scanning) { text("Scanning...", 160, 80, G_WHITE, FONT_SMALL, TC_DATUM); hintBar("-", "-", "BACK"); return; }
+    if(!scanCount) { text("No networks found", 160, 80, G_WHITE, FONT_SMALL, TC_DATUM); hintBar("RESCAN", "-", "BACK"); return; }
+    int first = wifiSel > 5 ? wifiSel - 5 : 0;
+    for(int r = 0; r < 6 && first + r < scanCount; r++)
+    {
+      int i = first + r, y = 21 + r * 21;
+      bool s = i == wifiSel;
+      spr.fillRect(2, y, 316, 19, s ? G_ORANGE : r % 2 ? GC(20, 60, 170) : GC(30, 80, 200));
+      text(scanList[i].ssid, 8, y + 5, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT);
+      int bars = scanList[i].rssi > -55 ? 4 : scanList[i].rssi > -67 ? 3 : scanList[i].rssi > -78 ? 2 : 1;
+      for(int b = 0; b < 4; b++)
+        spr.fillRect(292 + b * 5, y + 14 - b * 3, 3, 3 + b * 3, b < bars ? (s ? GC(30, 20, 0) : G_GREEN) : GC(80, 110, 160));
+      if(!scanList[i].open) text("*", 280, y + 5, s ? GC(30, 20, 0) : G_YELLOW, FONT_DEFAULT);
+    }
+    hintBar("CONNECT", "SELECT", "BACK");
+    return;
+  }
+  if(wifiPage == W_SAVED)
+  {
+    for(int i = 0; i < 3; i++)
+    {
+      int y = 24 + i * 30;
+      bool s = i == wifiSel;
+      spr.fillRoundRect(6, y, 308, 26, 4, s ? G_ORANGE : GC(30, 80, 200));
+      snprintf(buf, sizeof(buf), "%d. %s", i + 1, saved[i][0] ? saved[i] : "(empty)");
+      text(buf, 14, y + 8, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL);
+      if(s && saved[i][0]) text(forgetArmed == i ? "CLICK TO FORGET" : "", 306, y + 9, GC(150, 20, 20), FONT_DEFAULT, TR_DATUM);
+    }
+    hintBar(forgetArmed == wifiSel ? "FORGET" : "SELECT", "NETWORK", "BACK");
+    return;
+  }
+  // W_INFO
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  infoRow(0, "MODE", wifiModeDesc[wifiModeIdx]);
+  infoRow(1, "NETWORK", connected ? WiFi.SSID().c_str() : "-");
+  infoRow(2, "IP", connected ? getWiFiIPAddress() : "-");
+  char sig[16];
+  snprintf(sig, sizeof(sig), "%d dBm", connected ? (int)WiFi.RSSI() : 0);
+  infoRow(3, "SIGNAL", connected ? sig : "-");
+  infoRow(4, "ACCESS POINT", (WiFi.getMode() & WIFI_AP) ? "192.168.4.1" : "off");
+  infoRow(5, "MAC", buf);
+  hintBar("-", "-", "BACK");
+}
+
+static bool wifiRotate(int enc)
+{
+  switch(wifiPage)
+  {
+    case W_MAIN: wifiSel = wrapIdx(wifiSel, enc, 0, 2); break;
+    case W_SCAN: if(scanCount) wifiSel = constrain(wifiSel + enc, 0, scanCount - 1); break;
+    case W_SAVED: wifiSel = wrapIdx(wifiSel, enc, 0, 2); forgetArmed = -1; break;
+    case W_KEYS: keySel = wrapIdx(keySel, enc, 0, KEY_COUNT - 1); break;
+    default: break;
+  }
+  return true;
+}
+
+static bool wifiClick(bool shortPress)
+{
+  if(shortPress)
+  {
+    // Back one level; from the main page back to the radio
+    if(wifiPage == W_MAIN) currentCmd = CMD_NONE;
+    else if(wifiPage == W_KEYS) { wifiPage = W_SCAN; }
+    else { wifiPage = W_MAIN; wifiSel = 0; }
+    return true;
+  }
+  switch(wifiPage)
+  {
+    case W_MAIN:
+      if(wifiSel == 0) startScan();
+      else if(wifiSel == 1) { wifiPage = W_SAVED; wifiSel = 0; forgetArmed = -1; }
+      else wifiPage = W_INFO;
+      break;
+    case W_SCAN:
+      if(scanning) break;
+      if(!scanCount) { startScan(); break; }
+      strcpy(keySsid, scanList[wifiSel].ssid);
+      if(scanList[wifiSel].open)
+      {
+        saveNetwork(keySsid, "");
+        snprintf(wifiNote, sizeof(wifiNote), "Joining %.20s", keySsid);
+        wifiPage = W_MAIN; wifiSel = 0;
+        break;
+      }
+      keyText[0] = 0; keySel = 11; keyCaps = false; keySyms = false;
+      wifiPage = W_KEYS;
+      break;
+    case W_SAVED:
+    {
+      char saved[3][33];
+      savedNetworks(saved);
+      if(!saved[wifiSel][0]) break;
+      if(forgetArmed == wifiSel) { forgetNetwork(wifiSel); forgetArmed = -1; }
+      else forgetArmed = wifiSel;
+      break;
+    }
+    case W_KEYS:
+    {
+      size_t len = strlen(keyText);
+      if(keySel < 40)
+      {
+        const char *const *rows = keySyms ? KEYS_SYMS : keyCaps ? KEYS_UPPER : KEYS_LOWER;
+        if(len < 63) { keyText[len] = rows[keySel / 10][keySel % 10]; keyText[len + 1] = 0; }
+      }
+      else switch(keySel - 40)
+      {
+        case 0: keyCaps = !keyCaps; keySyms = false; break;
+        case 1: keySyms = !keySyms; break;
+        case 2: if(len < 63) { keyText[len] = ' '; keyText[len + 1] = 0; } break;
+        case 3: if(len) keyText[len - 1] = 0; break;
+        case 4:
+          saveNetwork(keySsid, keyText);
+          snprintf(wifiNote, sizeof(wifiNote), "Joining %.20s", keySsid);
+          wifiPage = W_MAIN; wifiSel = 0;
+          break;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return true;
+}
+
 void drawDecoderScreen()
 {
   switch(currentCmd)
@@ -1037,6 +1503,8 @@ void drawDecoderScreen()
     case CMD_LOCEDIT: drawLocator(); break;
     case CMD_MAP:     drawMap(); break;
     case CMD_IMAGES:  drawImages(); break;
+    case CMD_WIFI:    drawWifi(); break;
+    case CMD_INFO:    drawInfo(); break;
     default:          drawTable(); break;
   }
 }
@@ -1052,6 +1520,8 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
   if(cmd == CMD_GSET)    { setTile = wrapIdx(setTile, enc, 0, 9); return true; }
   if(cmd == CMD_MAP)     { mapZoomIdx = constrain(mapZoomIdx + enc, 0, 3); return true; }
   if(cmd == CMD_IMAGES)  { int n = sstvImageCount(); if(n) imageIdx = wrapIdx(imageIdx, enc, 0, n - 1); return true; }
+  if(cmd == CMD_WIFI)    return wifiRotate(enc);
+  if(cmd == CMD_INFO)    { infoPage = wrapIdx(infoPage, enc, 0, INFO_PAGES - 1); return true; }
   if(cmd == CMD_LOCEDIT)
   {
     const char *set = locChars(locPos);
@@ -1078,6 +1548,8 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
 
 bool decoderScreenClick(uint16_t cmd, bool shortPress)
 {
+  if(cmd == CMD_WIFI) return wifiClick(shortPress);
+  if(cmd == CMD_INFO && !shortPress) { settingsIdx = 0; currentCmd = CMD_SETTINGS; return true; }
   // A longer press leaves to the main screen; the decoder keeps running
   if(shortPress)
   {
@@ -1098,12 +1570,12 @@ bool decoderScreenClick(uint16_t cmd, bool shortPress)
       case 0: decoderScreenOpen(); break;
       case 3: menuIdx = 7; currentCmd = CMD_MENU; clickHandler(CMD_MENU, false); break;   // Memory
       case 4: settingsIdx = 18; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Load EiBi
-      case 5: settingsIdx = 23; currentCmd = CMD_SETTINGS; clickHandler(CMD_SETTINGS, false); break; // Wi-Fi
+      case 5: wifiOpen(); break;
       case 6: currentCmd = CMD_BRT; break;
       case 1: currentCmd = CMD_MAP; break;
       case 2: imageIdx = 0; currentCmd = CMD_IMAGES; break;
       case 7: locatorOpen(); break;
-      case 9: settingsIdx = 0; currentCmd = CMD_SETTINGS; break;
+      case 9: infoPage = 0; currentCmd = CMD_INFO; break;
       default: statusShow(SET_TILES[setTile].name, "Coming in a later update"); break;
     }
     return true;
@@ -1192,9 +1664,15 @@ bool goldenTick()
               (uiLayoutIdx == UI_GOLDEN || currentCmd == CMD_DECODE);
   specEnable(want);
   bool redraw = specTick() && currentCmd != CMD_DECPICK && currentCmd != CMD_GSET &&
-                currentCmd != CMD_LOCEDIT && currentCmd != CMD_MAP;
+                currentCmd != CMD_LOCEDIT && currentCmd != CMD_MAP && currentCmd != CMD_WIFI &&
+                currentCmd != CMD_INFO && currentCmd != CMD_IMAGES;
 
   // Decoder table: refresh on new results and once a second for clock/progress
+  if(currentCmd == CMD_WIFI || currentCmd == CMD_INFO)
+  {
+    static uint32_t lastMs = 0;
+    if(millis() - lastMs > (scanning ? 300 : 1000)) { lastMs = millis(); redraw = true; }
+  }
   if(currentCmd == CMD_DECODE || currentCmd == CMD_MAP)
   {
     static uint32_t lastSeq = 0, lastMs = 0;

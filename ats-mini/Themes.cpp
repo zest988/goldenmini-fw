@@ -6,7 +6,7 @@ ColorTheme theme[] =
 {
   {
     "Golden",
-    0x0151, // bg
+    0x1A37, // bg
     0xF7DF, // text
     0x8559, // text_muted
     0xFA88, // text_warn
@@ -27,12 +27,12 @@ ColorTheme theme[] =
     0xFEC7, // band_text
     0xF7DF, // mode_text
     0x6F3F, // mode_border
-    0x1B17, // box_bg
+    0x451E, // box_bg
     0x6F3F, // box_border
     0xF7DF, // box_text
     0xFA88, // box_off_bg
     0xF7DF, // box_off_text
-    0x00EC, // menu_bg
+    0x092F, // menu_bg
     0x6F3F, // menu_border
     0xFEC7, // menu_hdr
     0xF7DF, // menu_item
