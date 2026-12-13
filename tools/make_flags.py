@@ -8,7 +8,7 @@ import io, sys
 import cairosvg
 from PIL import Image
 
-W, H = 15, 10
+W, H = 21, 14
 NAMES = {
  "Afghanistan":"af","Aland Is.":"ax","Alaska":"us","Albania":"al","Algeria":"dz","Andorra":"ad",
  "Angola":"ao","Argentina":"ar","Armenia":"am","Aruba":"aw","Australia":"au","Austria":"at",

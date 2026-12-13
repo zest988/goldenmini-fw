@@ -712,7 +712,9 @@ bool handleRotation(int16_t enc, int16_t accelerated, bool pressed)
     {
       case CMD_NONE:
       case CMD_TUNE:
-        currentCmd = CMD_FREQ;
+        // Golden layout: push and rotate sets the volume
+        if(uiLayoutIdx == UI_GOLDEN) doVolume(enc);
+        else currentCmd = CMD_FREQ;
         changed = true;
         break;
       case CMD_FREQ:
@@ -810,11 +812,16 @@ void loop()
     needRedraw |= handleRotation(encCount, encCountAccel, button.isPressed);
   else if(!physicalPushAndRotate && button.isLongPressed)
   {
-    sleepOn(!sleepOn());
+    // Hold 2 s: back one screen, or the settings tiles from the main screen
+    if(!goldenLongPress()) sleepOn(!sleepOn());
+    needRedraw = true;
     elapsedSleep = elapsedCommand = millis();
   }
   else if(!physicalPushAndRotate && (button.wasClicked || button.wasShortPressed))
-    needRedraw |= handleClick(button.wasShortPressed);
+  {
+    if(button.wasShortPressed && goldenMediumPress()) needRedraw = true;
+    else needRedraw |= handleClick(button.wasShortPressed);
+  }
 
   // Each source executes independently, so simultaneous inputs are not lost.
   needRedraw |= usbLoop(usbModeIdx);

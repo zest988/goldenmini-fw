@@ -12,3 +12,7 @@ RF waterfall on the main screen: the radio sweeps the frequencies around the dia
 Country flags next to the country in the FT8/FT4/WSPR table.
 Closer GOLDENRADIO layout: navy body under the blue top, five-slot button bar, greyer BAND/MOD chips, arrows on SEEK, taller waterfall strip on the decoder screens.
 JS8 (JS8Call) receive on the radio and in /rx: heartbeats, CQs, directed messages and keyboard text in Normal mode, with frames of a message joined by audio frequency, band presets on the JS8Call frequencies, and JS8 stations on the map and in the CSV export. Rare words outside the built-in 32,768-word dictionary show as <?>.
+Closer GOLDENRADIO match on the main screen: brighter blue top and button bar, outlined chips, staircase signal bars on FM and the 1-3-5-7-9-+20 scale on AM/SSB, and the same five button slots (push, rotate, volume, memories, hold).
+Hold the button for 2 seconds to go back one screen, or to open the settings tiles from the main screen. Push and rotate the knob sets the volume. A 0.5-2 second press on the main screen opens the memories.
+The main waterfall now shows the receiver audio by default, so the sound is never interrupted. The RF sweep is still available under Settings > SCOPE (every 5, 15 or 60 seconds) and now runs in short pieces, so the sound only drops for a moment at a time instead of two seconds.
+Bigger country flags in the decode table.

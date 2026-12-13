@@ -12,13 +12,17 @@ static int rowCount = 0;
 static uint8_t sweep[RF_POINTS];
 static int sweepN = 0, spanPoints = 0;
 static uint32_t spanFrom = 0, spanTo = 0, spanStep = 0;
-static uint32_t lastSweepMs = 0, lastFreq = 0, lastFreqChangeMs = 0;
+static uint32_t lastSweepMs = 0, lastFreq = 0, lastFreqChangeMs = 0, lastChunkMs = 0;
 static uint8_t lastMode = 0xFF;
 static int mode = -1;
 static uint16_t palette[64];
 
-static const uint32_t PERIODS[] = { 2000, 5000, 15000, 0 };
-static const char *const NAMES[] = { "RF 2 s", "RF 5 s", "RF 15 s", "AUDIO" };
+static const uint32_t PERIODS[] = { 0, 5000, 15000, 60000 };
+static const char *const NAMES[] = { "AUDIO", "RF every 5 s", "RF every 15 s", "RF every 60 s" };
+
+// One sweep is split into pieces so the audio is only muted for a moment at a time
+static constexpr int CHUNK = 10;
+static constexpr uint32_t CHUNK_GAP_MS = 120;
 
 static uint16_t rgb565(int r, int g, int b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
 
@@ -45,9 +49,9 @@ int rfScopeMode()
   {
     Preferences p;
     p.begin("goldenmini", true);
-    mode = p.getUChar("rfscope", RF_SCOPE_RF5);
+    mode = p.getUChar("rfscope", RF_SCOPE_AUDIO);
     p.end();
-    if(mode >= RF_SCOPE_COUNT) mode = RF_SCOPE_RF5;
+    if(mode >= RF_SCOPE_COUNT) mode = RF_SCOPE_AUDIO;
   }
   return mode;
 }
@@ -65,6 +69,8 @@ void rfScopeSetMode(int m)
 const char *rfScopeModeName(int m) { return NAMES[((m % RF_SCOPE_COUNT) + RF_SCOPE_COUNT) % RF_SCOPE_COUNT]; }
 
 bool rfScopeActive() { return rfScopeMode() != RF_SCOPE_AUDIO; }
+
+const char *rfScopeModeHint(int m) { return m == RF_SCOPE_AUDIO ? "receiver audio, never interrupted" : "sound stops for a moment each sweep"; }
 
 void rfScopeSpan(uint32_t *from, uint32_t *to)
 {
@@ -91,7 +97,13 @@ static bool store(uint32_t freq, uint8_t rssi, uint8_t snr, void *)
   return sweepN < RF_POINTS;
 }
 
-static bool runSweep()
+// Frequencies of the sweep now being built
+static int64_t rowFrom = 0;
+static uint32_t rowStep = 0, rowTo = 0;
+static int rowPos = 0;              // next point of the row to measure
+static bool rowBusy = false;
+
+static bool startRow()
 {
   const Band *band = getCurrentBand();
   uint32_t step = sweepStep();
@@ -105,27 +117,51 @@ static bool runSweep()
   uint32_t to = from + span > band->maximumFreq ? band->maximumFreq : (uint32_t)(from + span);
   if(to <= from) return false;
 
-  const uint32_t saved = currentFrequency;
-  sweepN = 0;
-  muteOn(MUTE_TEMP, true);
-  seekStop = false;
-  if(isSSB()) rx.setSSBBfo(0);
-  bool done = scanSweep((uint32_t)from, to, step, store, nullptr);
-  if(isSSB()) rx.setFrequencyConfirmed(getReceiverFrequency(saved));
-  updateFrequency(saved, false);
-  muteOn(MUTE_TEMP, false);
-
-  if(!done && sweepN < RF_POINTS) return false;   // interrupted by the knob or button
-
   if(!rows)
   {
     rows = (uint8_t *)heap_caps_calloc(RF_ROWS * RF_POINTS, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if(!rows) return false;
     buildPalette();
   }
+  rowFrom = from;
+  rowTo = to;
+  rowStep = step;
+  rowPos = 0;
+  sweepN = 0;
+  rowBusy = true;
+  return true;
+}
+
+// Measure up to CHUNK points. Returns true when the row is finished.
+static bool runChunk(bool *ok)
+{
+  uint32_t from = (uint32_t)(rowFrom + (int64_t)rowStep * rowPos);
+  int count = RF_POINTS - rowPos < CHUNK ? RF_POINTS - rowPos : CHUNK;
+  uint32_t to = from + (uint32_t)rowStep * (count - 1);
+  if(to > rowTo) to = rowTo;
+  *ok = true;
+
+  const uint32_t saved = currentFrequency;
+  int before = sweepN;
+  muteOn(MUTE_TEMP, true);
+  seekStop = false;
+  if(isSSB()) rx.setSSBBfo(0);
+  bool done = scanSweep(from, to, rowStep, store, nullptr);
+  if(isSSB()) rx.setFrequencyConfirmed(getReceiverFrequency(saved));
+  updateFrequency(saved, false);
+  muteOn(MUTE_TEMP, false);
+
+  if(!done && sweepN - before < count) { *ok = false; return true; }   // knob or button
+  rowPos += count;
+  return rowPos >= RF_POINTS || to >= rowTo;
+}
+
+static bool commitRow()
+{
+  if(!rows || !sweepN) return false;
   // A new window (band, mode or a big retune) starts a fresh waterfall
-  if((uint32_t)from != spanFrom || step != spanStep || sweepN != spanPoints) rowCount = 0;
-  spanFrom = from; spanTo = to; spanStep = step; spanPoints = sweepN;
+  if((uint32_t)rowFrom != spanFrom || rowStep != spanStep || sweepN != spanPoints) rowCount = 0;
+  spanFrom = (uint32_t)rowFrom; spanTo = rowTo; spanStep = rowStep; spanPoints = sweepN;
   memmove(rows + RF_POINTS, rows, (RF_ROWS - 1) * RF_POINTS);
   memcpy(rows, sweep, RF_POINTS);
   for(int i = sweepN; i < RF_POINTS; i++) rows[i] = 0;
@@ -141,19 +177,29 @@ bool rfScopeTick(bool allowed)
     lastFreq = currentFrequency;
     lastMode = currentMode;
     lastFreqChangeMs = now;
+    rowBusy = false;              // tuning cancels the sweep in progress
   }
-  if(!allowed || !rfScopeActive()) return false;
+  if(!allowed || !rfScopeActive()) { rowBusy = false; return false; }
 
   // Wait until tuning has stopped, then sweep at the chosen rate
-  uint32_t period = PERIODS[rfScopeMode()];
   bool quiet = now - lastFreqChangeMs > 1200;
-  bool due = !lastSweepMs || now - lastSweepMs > period ||
-             (lastFreqChangeMs > lastSweepMs && quiet);
-  if(!quiet || !due) return false;
+  if(!quiet) { rowBusy = false; return false; }
+  if(!rowBusy)
+  {
+    uint32_t period = PERIODS[rfScopeMode()];
+    bool due = !lastSweepMs || now - lastSweepMs > period || lastFreqChangeMs > lastSweepMs;
+    if(!due || !startRow()) return false;
+  }
+  else if(now - lastChunkMs < CHUNK_GAP_MS) return false;   // let the audio play between pieces
+
+  bool ok = true;
+  bool finished = runChunk(&ok);
+  lastChunkMs = millis();
+  if(!ok) { rowBusy = false; lastSweepMs = millis(); return false; }
+  if(!finished) return false;
+  rowBusy = false;
   lastSweepMs = millis();
-  bool ok = runSweep();
-  lastSweepMs = millis();
-  return ok;
+  return commitRow();
 }
 
 void rfScopeDraw(int x, int y, int w, int h)

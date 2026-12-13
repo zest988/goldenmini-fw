@@ -28,9 +28,9 @@ static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
 }
 
 // Palette sampled from the GOLDENRADIO screens
-static constexpr uint16_t G_BG      = GC( 24,  70, 190);
+static constexpr uint16_t G_BG      = GC(  8,  62, 248);   // bright blue: header, chip row, button bar
 static constexpr uint16_t G_BAR     = GC( 10,  38, 120);
-static constexpr uint16_t G_TABLE   = GC(  8,  22,  80);   // navy body under the blue top
+static constexpr uint16_t G_TABLE   = GC(  6,  26,  92);   // navy body under the blue top
 static constexpr uint16_t G_CHIP    = GC( 70, 160, 240);
 static constexpr uint16_t G_CHIP2   = GC( 96, 128, 180);   // BAND/MOD chips are greyer
 static constexpr uint16_t G_EDGE    = GC(110, 230, 255);
@@ -42,7 +42,8 @@ static constexpr uint16_t G_CYAN    = GC( 70, 225, 225);
 static constexpr uint16_t G_DIM     = GC(130, 170, 205);
 static constexpr uint16_t G_HDRROW  = GC( 70,  96, 120);
 static constexpr uint16_t G_RED     = GC(255,  80,  70);
-static constexpr uint16_t G_SMEMPTY = GC( 40,  70, 120);
+static constexpr uint16_t G_SMEMPTY = GC(150, 175, 200);   // unlit S-meter segments
+static constexpr uint16_t G_CHIPTXT = GC(205, 248, 255);
 
 static const char *modeName(int m);
 
@@ -194,24 +195,49 @@ static void drawHeader()
 
 static void drawSMeterGolden(int x, int y)
 {
-  // Scale 1 3 5 7 9 +20 above a segmented bar
+  int strength = getStrength(rssi);         // 1..17
+  if(currentMode == FM)
+  {
+    // Staircase of bars, as GOLDENRADIO shows on FM
+    int lit = (strength * 8 + 8) / 17;
+    for(int i = 0; i < 8; i++)
+    {
+      int h = 5 + i * 3;
+      spr.fillRect(226 + i * 10, y + 29 - h, 8, h, i < lit ? G_WHITE : GC(30, 95, 215));
+    }
+    return;
+  }
+  // Scale 1 3 5 7 9 +20 over a segmented bar
   static const char *marks[] = { "1", "3", "5", "7", "9", "+20" };
   for(int i = 0; i < 6; i++)
-    text(marks[i], x + 14 + i * 20, y, G_WHITE, FONT_DEFAULT, TC_DATUM);
+    text(marks[i], x + 16 + i * 21, y, G_WHITE, FONT_DEFAULT, TC_DATUM);
   text("S", x, y + 11, G_WHITE, FONT_DEFAULT);
-  int strength = getStrength(rssi);         // 1..17
-  for(int i = 0; i < 15; i++)
-  {
-    uint16_t c = G_SMEMPTY;
-    if(i < strength - 1) c = i < 9 ? G_GREEN : G_YELLOW;
-    spr.fillRect(x + 9 + i * 8, y + 10, 7, 10, c);
-  }
+  for(int i = 0; i < 16; i++)
+    spr.fillRect(x + 10 + i * 7, y + 11, 6, 10, i < strength - 1 ? G_GREEN : G_SMEMPTY);
   // Pointer under the bar
-  int px = x + 9 + constrain(strength - 1, 0, 15) * 8;
-  spr.fillTriangle(px - 3, y + 26, px + 3, y + 26, px, y + 21, G_DIM);
+  int px = x + 10 + constrain(strength - 1, 0, 15) * 7 + 3;
+  spr.fillTriangle(px - 4, y + 27, px + 4, y + 27, px, y + 22, G_DIM);
 }
 
 static int chipX[6];
+
+// Name of the setting a drop-down is changing, for the button bar
+static const char *chipName(uint16_t cmd)
+{
+  switch(cmd)
+  {
+    case CMD_BAND: return "BAND";
+    case CMD_MODE: return "MOD";
+    case CMD_STEP: return "STEP";
+    case CMD_BANDWIDTH: return "BW";
+    case CMD_AGC: return "AGC";
+    case CMD_SEEK: return "SEEK";
+    case CMD_VOLUME: return "VOL";
+    case CMD_BRT: return "LIGHT";
+    case CMD_MEMORY: return "MEM";
+    default: return "OK";
+  }
+}
 
 static void drawChips(int y)
 {
@@ -237,9 +263,9 @@ static void drawChips(int y)
     if(i == 5) w = 320 - x;
     chipX[i] = x;
     bool active = currentCmd == cmds[i];
-    spr.fillRect(x, y, w - 1, 15, active ? G_ORANGE : i < 2 ? G_CHIP2 : G_CHIP);
+    spr.fillRect(x, y, w - 1, 15, active ? G_ORANGE : G_BG);
     spr.drawRect(x, y, w - 1, 15, active ? G_YELLOW : G_EDGE);
-    text(chips[i], x + (w - 1) / 2, y + 4, active ? GC(20, 20, 20) : G_WHITE, FONT_DEFAULT, TC_DATUM);
+    text(chips[i], x + (w - 1) / 2, y + 4, active ? GC(20, 20, 20) : G_CHIPTXT, FONT_DEFAULT, TC_DATUM);
     if(i == 5)
     {
       uint16_t ac = active ? GC(20, 20, 20) : G_WHITE;
@@ -318,7 +344,7 @@ static void drawLatestDecode(int y)
 void drawLayoutGolden()
 {
   spr.fillSprite(G_BG);
-  spr.fillRect(0, 67, 320, 85, G_TABLE);
+  spr.fillRect(0, 80, 320, 72, G_TABLE);
   drawHeader();
 
   // Frequency
@@ -380,11 +406,11 @@ void drawLayoutGolden()
 
   // Knob/button hints
   if(currentCmd == CMD_NONE || currentCmd == CMD_TUNE)
-    hintBar("COMMAND", getCurrentStep()->desc, "SLEEP");
+    hintBar("COMMAND", getCurrentStep()->desc, "SET", "MEM");
   else if(currentCmd == CMD_FREQ)
-    hintBar("NEXT", "DIGIT", "EXIT");
+    hintBar("FREQ", "SELECT", "EXIT");
   else
-    hintBar("OK", "SELECT", "EXIT");
+    hintBar(chipName(currentCmd), "SELECT", "EXIT");
 }
 
 //
@@ -450,7 +476,7 @@ static const SetTile SET_TILES[] =
   { "WIFI",    "WIFI - network mode",            true },
   { "LIGHT",   "LIGHT - screen brightness",      true },
   { "LOC",     "LOC - my locator",               true },
-  { "SCOPE",   "SCOPE - main waterfall: RF or audio", true },
+  { "SCOPE",   "SCOPE - main waterfall: audio or RF", true },
   { "INFO",    "INFO - radio information",       true },
 };
 static int setTile = 0;
@@ -700,7 +726,7 @@ static void drawSettingsGrid()
   const char *names[10]; bool en[10];
   for(int i = 0; i < 10; i++) { names[i] = SET_TILES[i].name; en[i] = SET_TILES[i].enabled; }
   char title[48];
-  if(setTile == 8) snprintf(title, sizeof(title), "SCOPE - main waterfall: %s", rfScopeModeName(rfScopeMode()));
+  if(setTile == 8) snprintf(title, sizeof(title), "SCOPE - %s: %s", rfScopeModeName(rfScopeMode()), rfScopeModeHint(rfScopeMode()));
   else snprintf(title, sizeof(title), "%s", SET_TILES[setTile].desc);
   drawTileGrid(title, names, en, setTile);
   hintBar(SET_TILES[setTile].name, "SELECT", "BACK");
@@ -795,9 +821,9 @@ static void drawTextView(int mode)
   decoderTextInfo(info, sizeof(info));
   drawDecoderTop(mode, mode == DEC_JS8 && decoderBusy() ? "DECODING" : "");
   if(mode == DEC_JS8) spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
-  specDraw(0, 36, 320, 20, 0, mode == DEC_CW ? 1500 : 3000);
-  spr.fillRect(0, 58, 320, 10, G_HDRROW);
-  text(info[0] ? info : "Listening...", 4, 59, G_WHITE, FONT_DEFAULT);
+  specDraw(0, 36, 320, 12, 0, mode == DEC_CW ? 1500 : 3000);
+  spr.fillRect(0, 50, 320, 10, G_HDRROW);
+  text(info[0] ? info : "Listening...", 4, 51, G_WHITE, FONT_DEFAULT);
 
   // Wrap the text ring into 52-column lines and show the last ones
   static char txt[2048];
@@ -820,12 +846,12 @@ static void drawTextView(int mode)
   }
   int total = n ? (int)(count + 1) : 0;   // lines held (ring may have wrapped)
   if(n >= sizeof(txt) - 1) total = 48;
-  if(scroll > total - 8) scroll = total > 8 ? total - 8 : 0;
-  for(int r = 0; r < 8; r++)
+  if(scroll > total - 9) scroll = total > 9 ? total - 9 : 0;
+  for(int r = 0; r < 9; r++)
   {
-    int idx = count - (7 - r) - scroll;
+    int idx = count - (8 - r) - scroll;
     if(idx < 0) { if(total < 48) continue; idx += 48; }
-    text(lines[idx % 48], 4, 70 + r * 10, GC(101, 240, 170), FONT_DEFAULT);
+    text(lines[idx % 48], 4, 62 + r * 10, GC(101, 240, 170), FONT_DEFAULT);
   }
   if(!n)
     text(mode == DEC_NAVTEX ? "NAVTEX broadcasts are scheduled; messages start with ZCZC"
@@ -1052,10 +1078,10 @@ static void drawTable()
   spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
 
   // Thin waterfall strip of the audio passband
-  specDraw(0, 36, 320, 20, 0, 3000);
+  specDraw(0, 36, 320, 12, 0, 3000);
 
   // Column headings
-  const int HY = 58, RY = 70, NR = 7;
+  const int HY = 50, RY = 62, NR = 6, RH = 15;
   spr.fillRect(0, HY, 320, 10, G_HDRROW);
   text("dB", 14, HY + 1, G_WHITE, FONT_DEFAULT, TR_DATUM);
   text("Hz", 44, HY + 1, G_YELLOW, FONT_DEFAULT, TR_DATUM);
@@ -1091,7 +1117,7 @@ static void drawTable()
   for(int r = 0; r < NR && scroll + r < n; r++)
   {
     const DecodeRow &d = rows[scroll + r];
-    int y = RY + r * 11;
+    int y = RY + r * RH + 2;
     char tmp[40];
     snprintf(tmp, sizeof(tmp), "%d", d.snr);
     text(tmp, 14, y, G_WHITE, FONT_DEFAULT, TR_DATUM);
@@ -1108,12 +1134,11 @@ static void drawTable()
     const uint16_t *flag = flagFor(country);
     if(flag)
     {
-      spr.pushImage(186, y - 1, FLAG_W, FLAG_H, flag);
-      spr.drawRect(185, y - 2, FLAG_W + 2, FLAG_H + 2, GC(40, 60, 110));
+      spr.pushImage(186, y - 2, FLAG_W, FLAG_H, flag);
+      spr.drawRect(185, y - 3, FLAG_W + 2, FLAG_H + 2, GC(40, 70, 130));
     }
-    spr.setFont(FONT_DEFAULT);
-    spr.setClipRect(0, 0, 255, 170);
-    text(country, flag ? 204 : 186, y, G_WHITE, FONT_DEFAULT);
+    spr.setClipRect(0, 0, 262, 170);
+    text(country, flag ? 210 : 186, y, G_WHITE, FONT_DEFAULT);
     spr.clearClipRect();
     int km, az;
     if(*me && grid[0] && gridDistance(me, grid, &km, &az))
@@ -1130,13 +1155,13 @@ static void drawTable()
     const char *msg = !clockAvailable() ? "Clock not set: connect Wi-Fi or open /rx on your phone"
                     : !audioStats().available ? "GPIO11 audio input not available"
                     : "Listening... decodes appear at the end of each slot";
-    text(msg, 160, 104, G_DIM, FONT_DEFAULT, TC_DATUM);
+    text(msg, 160, 100, G_DIM, FONT_DEFAULT, TC_DATUM);
   }
 
   // Scroll bar
   if(n > NR)
   {
-    int h = 77 * NR / n, y = RY + (77 - h) * scroll / (n - NR > 0 ? n - NR : 1);
+    int h = NR * RH * NR / n, y = RY + (NR * RH - h) * scroll / (n - NR > 0 ? n - NR : 1);
     spr.fillRect(318, y, 2, h, G_DIM);
   }
 
@@ -1628,16 +1653,18 @@ static bool wifiRotate(int enc)
   return true;
 }
 
+// Back one level; from the main page back to the radio
+static bool wifiBack()
+{
+  if(wifiPage == W_MAIN) currentCmd = CMD_NONE;
+  else if(wifiPage == W_KEYS) wifiPage = W_SCAN;
+  else { wifiPage = W_MAIN; wifiSel = 0; }
+  return true;
+}
+
 static bool wifiClick(bool shortPress)
 {
-  if(shortPress)
-  {
-    // Back one level; from the main page back to the radio
-    if(wifiPage == W_MAIN) currentCmd = CMD_NONE;
-    else if(wifiPage == W_KEYS) { wifiPage = W_SCAN; }
-    else { wifiPage = W_MAIN; wifiSel = 0; }
-    return true;
-  }
+  if(shortPress) return false;      // a 2 s hold goes back
   switch(wifiPage)
   {
     case W_MAIN:
@@ -1711,6 +1738,39 @@ void drawDecoderScreen()
   }
 }
 
+// Hold 2 s: back one level, or open the settings tiles from the main screen
+bool goldenLongPress()
+{
+  if(uiLayoutIdx != UI_GOLDEN && currentCmd == CMD_NONE) return false;
+  switch(currentCmd)
+  {
+    case CMD_WIFI:
+      return wifiBack();
+    case CMD_DECODE: case CMD_DECPICK: case CMD_GSET: case CMD_LOCEDIT:
+    case CMD_MAP: case CMD_IMAGES: case CMD_INFO:
+      currentCmd = CMD_NONE;
+      return true;
+    case CMD_NONE: case CMD_TUNE:
+      if(uiLayoutIdx != UI_GOLDEN) return false;
+      goldenSettingsOpen();
+      return true;
+    default:
+      currentCmd = CMD_NONE;     // close a chip drop-down
+      return true;
+  }
+}
+
+// Medium press on the main screen: memories
+bool goldenMediumPress()
+{
+  if(uiLayoutIdx != UI_GOLDEN) return false;
+  if(currentCmd != CMD_NONE && currentCmd != CMD_TUNE) return false;
+  menuIdx = 7;
+  currentCmd = CMD_MENU;
+  clickHandler(CMD_MENU, false);
+  return true;
+}
+
 void goldenSettingsOpen()
 {
   currentCmd = CMD_GSET;
@@ -1752,14 +1812,10 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
 bool decoderScreenClick(uint16_t cmd, bool shortPress)
 {
   if(cmd == CMD_WIFI) return wifiClick(shortPress);
-  if(cmd == CMD_DECODE && decoderMode() == DEC_WEFAX && !shortPress) return faxClick();
-  if(cmd == CMD_INFO && !shortPress) { settingsIdx = 0; currentCmd = CMD_SETTINGS; return true; }
-  // A longer press leaves to the main screen; the decoder keeps running
-  if(shortPress)
-  {
-    currentCmd = CMD_NONE;
-    return true;
-  }
+  // A 2 s hold goes back (goldenLongPress); a medium press does nothing here
+  if(shortPress) return false;
+  if(cmd == CMD_DECODE && decoderMode() == DEC_WEFAX) return faxClick();
+  if(cmd == CMD_INFO) { settingsIdx = 0; currentCmd = CMD_SETTINGS; return true; }
   if(cmd == CMD_DECPICK)
   {
     int m = DEC_TILES[decTile].mode;
