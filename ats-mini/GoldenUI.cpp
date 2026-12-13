@@ -493,6 +493,8 @@ static void splash(const char *title)
   spr.pushSprite(0, 0);
 }
 
+static int faxStation = 1;       // WEFAX preset shown in the chip row
+
 static void startDecoder(int mode, int preset)
 {
   char title[24];
@@ -855,7 +857,6 @@ static void drawImages()
 // WEFAX: GOLDENRADIO-style chip row, chart, tuning bar
 //
 static int faxSel = 4;           // chip with the knob focus: 0 station .. 4 start/stop
-static int faxStation = 1;
 static int faxScroll = 0;        // lines scrolled back from the newest
 
 static void drawFaxView()
