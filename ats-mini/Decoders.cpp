@@ -12,6 +12,7 @@
 #include "src/ft8/monitor.h"
 #include "src/ft8/decode.h"
 #include "src/ft8/message.h"
+#include "src/js8/js8.h"
 
 #include <mutex>
 #include <deque>
@@ -124,6 +125,7 @@ static const char *modeName(int m)
     case DEC_NAVTEX: return "NAVTEX";
     case DEC_SSTV: return "SSTV";
     case DEC_WEFAX: return "WEFAX";
+    case DEC_JS8: return "JS8";
     default: return "OFF";
   }
 }
@@ -135,6 +137,7 @@ static int64_t slotPeriodUs(int m)
     case DEC_FT8: return 15000000;
     case DEC_FT4: return 7500000;
     case DEC_WSPR: return 120000000;
+    case DEC_JS8: return 15000000;
     default: return 0;
   }
 }
@@ -147,6 +150,7 @@ static uint32_t slotSamples(int m)
     case DEC_FT8: return 15 * AUDIO_RATE - AUDIO_RATE / 5;
     case DEC_FT4: return AUDIO_RATE * 15 / 2 - AUDIO_RATE / 5;
     case DEC_WSPR: return 116 * AUDIO_RATE;
+    case DEC_JS8: return 15 * AUDIO_RATE - AUDIO_RATE / 5;
     default: return 0;
   }
 }
@@ -510,6 +514,127 @@ void sstvStatus(char *out, size_t max)
   out[max - 1] = 0;
 }
 
+//
+// JS8: 15 s slots; frames of one message arrive in consecutive slots on the
+// same audio frequency, so they are joined per frequency before showing.
+//
+struct Js8Thread { bool used; int df; int snr; int64_t slot; char text[200]; };
+static Js8Thread js8Threads[8];
+
+static void js8Flush(Js8Thread &t, int64_t slotEpochUs, uint32_t dialHz)
+{
+  if(!t.used) return;
+  t.used = false;
+  if(!t.text[0]) return;
+  char line[240];
+  time_t ts = t.slot / 1000000;
+  struct tm tm;
+  gmtime_r(&ts, &tm);
+  snprintf(line, sizeof(line), "%02d%02d %4d %+3d  %s", tm.tm_hour, tm.tm_min, t.df, t.snr, t.text);
+  for(const char *c = line; *c; c++) textEmit(*c, nullptr);
+  textEmit('\n', nullptr);
+
+  String j = "{\"t\":\"dec\",\"p\":\"JS8\",\"ts\":\"";
+  j += slotTimeText(t.slot);
+  j += "\",\"snr\":"; j += t.snr;
+  j += ",\"dt\":0,\"df\":"; j += t.df;
+  j += ",\"f\":"; j += String((unsigned long)(dialHz + t.df));
+  j += ",\"msg\":\""; jsonEscape(j, t.text);
+  j += "\"}";
+  publish(j, true);
+  logAppend(DEC_JS8, t.slot, dialHz + t.df, 0, t.df, t.snr, t.text);
+  (void)slotEpochUs;
+}
+
+static int decodeJs8Slot(const int16_t *audio, uint32_t n, int64_t slotEpochUs, uint32_t dialHz)
+{
+  const js8_submode_info_t *sm = js8_submode(JS8_NORMAL);
+  monitor_t mon;
+  monitor_config_t cfg = {};
+  cfg.f_min = 200;
+  cfg.f_max = 3000;
+  cfg.sample_rate = AUDIO_RATE;
+  cfg.time_osr = 2;
+  cfg.freq_osr = 2;
+  cfg.protocol = FTX_PROTOCOL_FT8;
+  cfg.symbol_period = sm->symbol_period;
+  cfg.slot_time = sm->slot_time;
+  monitor_init(&mon, &cfg);
+  if(!mon.wf.mag || !mon.fft_in || !mon.fft_out) { monitor_free(&mon); return -1; }
+
+  float *frame = (float *)malloc(mon.block_size * sizeof(float));
+  if(!frame) { monitor_free(&mon); return -1; }
+  int blocks = 0;
+  for(uint32_t pos = 0; pos + mon.block_size <= n; pos += mon.block_size)
+  {
+    if((++blocks & 3) == 0) decoderYield();
+    for(int i = 0; i < mon.block_size; i++) frame[i] = audio[pos + i] / 32768.0f;
+    monitor_process(&mon, frame);
+  }
+  free(frame);
+
+  static constexpr int MAX_CANDIDATES = 140, MAX_DECODED = 40;
+  ftx_candidate_t *candidates = (ftx_candidate_t *)malloc(sizeof(ftx_candidate_t) * MAX_CANDIDATES);
+  js8_frame_t *frames = (js8_frame_t *)malloc(sizeof(js8_frame_t) * MAX_DECODED);
+  if(!candidates || !frames) { free(candidates); free(frames); monitor_free(&mon); return -1; }
+
+  decoderYield();
+  int numCand = js8_find_candidates(&mon.wf, sm->costas, MAX_CANDIDATES, candidates, 10);
+  decoderYield();
+  int numDecoded = 0;
+  int64_t period = slotPeriodUs(DEC_JS8);
+
+  for(int c = 0; c < numCand && numDecoded < MAX_DECODED; c++)
+  {
+    if((c & 3) == 0) decoderYield();
+    js8_frame_t f;
+    if(!js8_decode_candidate(&mon.wf, &candidates[c], 30, &f)) continue;
+    bool dup = false;
+    for(int i = 0; i < numDecoded && !dup; i++)
+      dup = !memcmp(frames[i].bits, f.bits, sizeof(f.bits));
+    if(dup) continue;
+    frames[numDecoded++] = f;
+
+    char text[120];
+    if(!js8_frame_text(&f, text, sizeof(text))) continue;
+    int df = (int)lrintf((mon.min_bin + candidates[c].freq_offset + (float)candidates[c].freq_sub / mon.wf.freq_osr) / mon.symbol_period);
+    int snr = (int)lrintf(candidates[c].score * 0.5f - 24.0f);
+
+    // Continue the message on this frequency, or start a new one
+    Js8Thread *t = nullptr;
+    for(Js8Thread &x : js8Threads)
+      if(x.used && abs(x.df - df) <= 10 && slotEpochUs - x.slot <= period) { t = &x; break; }
+    if(t && (f.flags & JS8_FLAG_FIRST)) { js8Flush(*t, slotEpochUs, dialHz); t = nullptr; }
+    if(!t)
+    {
+      for(Js8Thread &x : js8Threads) if(!x.used) { t = &x; break; }
+      if(!t) { t = &js8Threads[0]; js8Flush(*t, slotEpochUs, dialHz); }
+      t->used = true;
+      t->df = df;
+      t->snr = snr;
+      t->text[0] = 0;
+    }
+    t->slot = slotEpochUs;
+    if(strlen(t->text) + strlen(text) + 1 >= sizeof(t->text)) { js8Flush(*t, slotEpochUs, dialHz); t->used = true; t->text[0] = 0; }
+    strcat(t->text, text);
+    if(f.flags & JS8_FLAG_LAST) js8Flush(*t, slotEpochUs, dialHz);
+  }
+
+  // Messages with no frame in this slot are complete
+  for(Js8Thread &x : js8Threads)
+    if(x.used && x.slot < slotEpochUs) js8Flush(x, slotEpochUs, dialHz);
+
+  {
+    std::lock_guard<std::mutex> lock(outMutex);
+    snprintf(textInfo, sizeof(textInfo), "JS8 NORMAL  %d frame%s in the last slot", numDecoded, numDecoded == 1 ? "" : "s");
+    seq++;
+  }
+  free(candidates);
+  free(frames);
+  monitor_free(&mon);
+  return numDecoded;
+}
+
 static void runSstvMode(int m)
 {
   SstvDecoder *sd = new SstvDecoder(AUDIO_RATE);
@@ -770,6 +895,7 @@ static void decodeLoop(void *)
     busy = true;
     seq++;
     int n = (m == DEC_WSPR) ? decodeWsprSlot(buffer, need, slot, dialHz)
+          : (m == DEC_JS8)  ? decodeJs8Slot(buffer, need, slot, dialHz)
                             : decodeFtx(m, buffer, need, slot, dialHz);
     busy = false;
     lastCount = n;
@@ -796,6 +922,7 @@ void decoderSetMode(const char *name)
   else if(!strcasecmp(name, "navtex")) m = DEC_NAVTEX;
   else if(!strcasecmp(name, "sstv")) m = DEC_SSTV;
   else if(!strcasecmp(name, "wefax")) m = DEC_WEFAX;
+  else if(!strcasecmp(name, "js8")) m = DEC_JS8;
 
   if(m != DEC_OFF && activeMode == DEC_OFF)
   {

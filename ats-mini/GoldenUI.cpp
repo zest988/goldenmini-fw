@@ -299,7 +299,7 @@ static void drawLatestDecode(int y)
   char line[64];
   int dm = decoderMode();
   if(dm == DEC_OFF) return;
-  if(decoderIsText(dm))
+  if(decoderShowsText(dm))
   {
     char t[48];
     size_t n = decoderText(t, sizeof(t));
@@ -414,22 +414,22 @@ static int scroll = 0;
 
 // Decoder modes selectable in the table's MODE focus
 static const int MODE_MAP = -2;
-static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX, MODE_MAP, DEC_OFF };
-static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV", "WEFAX", "MAP", "OFF" };
-static constexpr int MODE_COUNT = 11;
+static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_JS8, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX, MODE_MAP, DEC_OFF };
+static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "JS8", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV", "WEFAX", "MAP", "OFF" };
+static constexpr int MODE_COUNT = 12;
 static int modeIndex(int m) { for(int i = 0; i < MODE_COUNT; i++) if(MODES[i] == m) return i; return 0; }
 static const char *modeName(int m) { return MODE_NAMES[modeIndex(m)]; }
-static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex", "sstv", "wefax" };
+static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex", "sstv", "wefax", "js8" };
 
 // Decoder grid (same order as GOLDENRADIO)
 struct DecTile { const char *name; const char *desc; int mode; };
 static const DecTile DEC_TILES[] =
 {
-  { "FT2",    "FT2 - very fast, 3.75 s (coming)",     -1 },
+  { "PSK31",  "PSK31 - narrow-band text",             DEC_PSK31 },
   { "FT4",    "FT4 - faster, 7.5 s",                  DEC_FT4 },
   { "FT8",    "FT8 - weak signals, 15 s",             DEC_FT8 },
   { "WSPR",   "WSPR - beacons, 2 minutes",            DEC_WSPR },
-  { "PSK31",  "PSK31 - narrow-band text",             DEC_PSK31 },
+  { "JS8",    "JS8 - JS8Call keyboard chat, 15 s",    DEC_JS8 },
   { "CW",     "CW - Morse, automatic speed",          DEC_CW },
   { "RTTY",   "RTTY - teletype, weather broadcasts",  DEC_RTTY },
   { "NAVTEX", "NAVTEX - notices to mariners, 518 kHz", DEC_NAVTEX },
@@ -470,6 +470,9 @@ static const Preset FAX_P[] = { {"DWD 3855",3853100},{"DWD 7880",7878100},{"DWD 
                                 {"GYA 2618",2616600},{"GYA 4610",4608100},{"GYA 8040",8038100},{"GYA 11086",11084600},
                                 {"NMF 4235",4233100},{"NMF 6340",6338600},{"NMF 9110",9108100},
                                 {"SVJ 4481",4479100},{"SVJ 8105",8103100},{"JMH 7795",7793100} };
+// JS8Call dial frequencies (USB)
+static const Preset JS8_P[] = { {"160",1842000},{"80",3578000},{"60",5357000},{"40",7078000},{"30",10130000},
+                                {"20",14078000},{"17",18104000},{"15",21078000},{"12",24922000},{"10",28078000} };
 static const Preset SSTV_P[] = { {"80",3845000},{"40",7171000},{"20",14230000},{"20b",14233000},
                                  {"15",21340000},{"10",28680000} };
 
@@ -483,6 +486,7 @@ static int presetCount(int mode)
     case DEC_NAVTEX: return sizeof(NAV_P) / sizeof(NAV_P[0]);
     case DEC_SSTV: return sizeof(SSTV_P) / sizeof(SSTV_P[0]);
     case DEC_WEFAX: return sizeof(FAX_P) / sizeof(FAX_P[0]);
+    case DEC_JS8: return sizeof(JS8_P) / sizeof(JS8_P[0]);
     default: return HAM_COUNT;
   }
 }
@@ -497,6 +501,7 @@ static Preset presetAt(int mode, int i)
     case DEC_NAVTEX: return NAV_P[i];
     case DEC_SSTV: return SSTV_P[i];
     case DEC_WEFAX: return FAX_P[i];
+    case DEC_JS8: return JS8_P[i];
     default:
     {
       const HamBand &b = HAM[i];
@@ -582,6 +587,14 @@ static void drawGlyph(int x, int y, const char *name, uint16_t c, uint16_t bg)
       spr.fillRect(x + 3 + i * (26 / bars), y + 24 - h, 26 / bars - 2, h, c);
     }
   }
+  else if(!strcmp(name, "JS8"))
+  {
+    spr.fillRoundRect(x + 2, y + 3, 18, 12, 4, c);
+    spr.fillTriangle(x + 6, y + 14, x + 11, y + 14, x + 5, y + 19, c);
+    spr.fillRoundRect(x + 13, y + 10, 17, 11, 4, c);
+    spr.fillTriangle(x + 24, y + 20, x + 28, y + 20, x + 28, y + 25, c);
+    spr.fillRoundRect(x + 15, y + 12, 13, 7, 3, bg);
+  }
   else if(!strcmp(name, "WSPR"))
   {
     spr.fillTriangle(cx, y + 6, cx - 7, y + 25, cx + 7, y + 25, c);
@@ -650,6 +663,7 @@ static uint16_t glyphColor(const char *n)
   if(!strcmp(n, "LOC")) return GC(220, 40, 40);
   if(!strcmp(n, "SCOPE")) return GC(200, 30, 60);
   if(!strcmp(n, "WEFAX") || !strcmp(n, "NAVTEX")) return GC(20, 110, 170);
+  if(!strcmp(n, "JS8")) return GC(130, 60, 200);
   return GC(25, 90, 200);
 }
 
@@ -779,7 +793,8 @@ static void drawTextView(int mode)
   spr.fillSprite(G_TABLE);
   char info[48];
   decoderTextInfo(info, sizeof(info));
-  drawDecoderTop(mode, "");
+  drawDecoderTop(mode, mode == DEC_JS8 && decoderBusy() ? "DECODING" : "");
+  if(mode == DEC_JS8) spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
   specDraw(0, 36, 320, 20, 0, mode == DEC_CW ? 1500 : 3000);
   spr.fillRect(0, 58, 320, 10, G_HDRROW);
   text(info[0] ? info : "Listening...", 4, 59, G_WHITE, FONT_DEFAULT);
@@ -814,7 +829,9 @@ static void drawTextView(int mode)
   }
   if(!n)
     text(mode == DEC_NAVTEX ? "NAVTEX broadcasts are scheduled; messages start with ZCZC"
-                            : "Tune to a signal; the decoder finds the tone itself", 160, 100, G_DIM, FONT_DEFAULT, TC_DATUM);
+         : mode == DEC_JS8 ? (clockAvailable() ? "JS8 messages appear after each 15 s slot"
+                                               : "Clock not set: connect Wi-Fi or open /rx")
+         : "Tune to a signal; the decoder finds the tone itself", 160, 100, G_DIM, FONT_DEFAULT, TC_DATUM);
 
   switch(focus)
   {
@@ -1022,7 +1039,7 @@ static void drawTable()
   int mode = decoderMode();
   if(mode == DEC_SSTV) { drawSstvView(); return; }
   if(mode == DEC_WEFAX) { drawFaxView(); return; }
-  if(decoderIsText(mode)) { drawTextView(mode); return; }
+  if(decoderShowsText(mode)) { drawTextView(mode); return; }
   spr.fillSprite(G_TABLE);
 
   int last = decoderLastCount();
@@ -1720,7 +1737,7 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
   {
     case F_LIST:
       // Text view scrolls back in time; the table scrolls down the list
-      scroll = constrain(scroll + (decoderIsText(decoderMode()) ? -enc : enc), 0, 47);
+      scroll = constrain(scroll + (decoderShowsText(decoderMode()) ? -enc : enc), 0, 47);
       break;
     case F_BAND:
       bandSel = wrapIdx(bandSel, enc, 0, presetCount(decoderMode()) - 1);

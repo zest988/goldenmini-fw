@@ -73,7 +73,7 @@ tr.cq td{color:#ffe08a}tr.me td{color:#ff9bd2}
 </nav>
 <section class="panel on card" id="p-dec">
 <div class="row">
-<button data-dec="ft8">FT8</button><button data-dec="ft4">FT4</button><button data-dec="wspr">WSPR</button><button data-dec="cw">CW</button><button data-dec="rtty">RTTY</button><button data-dec="psk31">PSK31</button><button data-dec="navtex">NAVTEX</button><button data-dec="off">Off</button>
+<button data-dec="ft8">FT8</button><button data-dec="ft4">FT4</button><button data-dec="wspr">WSPR</button><button data-dec="cw">CW</button><button data-dec="rtty">RTTY</button><button data-dec="psk31">PSK31</button><button data-dec="js8">JS8</button><button data-dec="navtex">NAVTEX</button><button data-dec="off">Off</button>
 <select id="preset"><option value="">Band presets…</option></select>
 <div class="bar"><i id="prog"></i></div><span class="small" id="decstat"></span>
 </div>

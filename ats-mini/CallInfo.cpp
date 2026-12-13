@@ -244,7 +244,14 @@ void messageStation(const char *msg, char *call, char *grid)
   if(!n) return;
 
   int idx;
-  if(!strcmp(words[0], "CQ"))
+  size_t w0 = strlen(words[0]);
+  if(w0 > 1 && words[0][w0 - 1] == ':')
+  {
+    // JS8: "CALL: ..." with the sender first
+    words[0][w0 - 1] = 0;
+    idx = 0;
+  }
+  else if(!strcmp(words[0], "CQ"))
   {
     // "CQ CALL GRID" or "CQ DX CALL GRID"
     idx = (n > 2 && !looksLikeCall(words[1])) ? 2 : 1;

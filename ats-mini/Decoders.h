@@ -5,9 +5,12 @@
 
 // Digital mode decoders that run on the radio from the GPIO11 audio:
 // FT8 and FT4 (ft8_lib), and WSPR.
-enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX };
+enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX, DEC_JS8 };
 // Streaming modes (no UTC slots): text decoders and SSTV
-static inline bool decoderIsText(int m) { return m >= DEC_CW; }
+// Continuous decoders (CW..WEFAX); FT8/FT4/WSPR/JS8 decode in time slots
+static inline bool decoderIsText(int m) { return m >= DEC_CW && m != DEC_JS8; }
+// Decoders whose output is shown as running text (JS8 included)
+static inline bool decoderShowsText(int m) { return decoderIsText(m) || m == DEC_JS8; }
 
 // Main loop only.
 void decoderSetMode(const char *name);   // off, ft8, ft4, wspr, cw, rtty, psk31, navtex

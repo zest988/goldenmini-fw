@@ -363,7 +363,7 @@ void rxWebInit(AsyncWebServer &server)
               char line[200];
               snprintf(line, sizeof(line), "%04d-%02d-%02d,%02d:%02d:%02d,%s,%lu,%d,%.1f,%u,\"%s\",%s,%s,%s,%s,%s\r\n",
                        tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-                       e.mode == DEC_FT4 ? "FT4" : e.mode == DEC_WSPR ? "WSPR" : "FT8",
+                       e.mode == DEC_FT4 ? "FT4" : e.mode == DEC_WSPR ? "WSPR" : e.mode == DEC_JS8 ? "JS8" : "FT8",
                        (unsigned long)e.freq, e.snr, e.dt10 / 10.0f, e.df, e.msg, call, grid,
                        call[0] ? callCountry(call) : "", geo ? String(km).c_str() : "", geo ? String(az).c_str() : "");
               st->pending = line;

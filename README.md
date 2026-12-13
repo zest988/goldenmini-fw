@@ -15,6 +15,7 @@ Open **http://&lt;radio-ip&gt;/rx** (or `http://192.168.4.1/rx` on the radio's o
 | Live spectrum + waterfall, tap to tune (USB/LSB), mode/band/bandwidth/volume controls | browser |
 | **FT8 / FT4** decoding ([ft8_lib](https://github.com/kgoba/ft8_lib), MIT) with spot map and distances | radio |
 | **WSPR** decoding (own decoder: sync search, Fano, type-1 messages) | radio |
+| **JS8** (JS8Call Normal) decoding: heartbeats, CQs, directed messages and text, own decoder on the ft8_lib waterfall | radio |
 | **SSTV** Martin M1/M2, Scottie S1/S2 with VIS auto-start | browser |
 | **WEFAX** 120/90/60 LPM with start/stop tones, phasing, slant and edge adjust | browser |
 | Decode log export: `/api/log.csv` (FT8/FT4/WSPR) and `/api/log.txt` (CW/RTTY/PSK31/NAVTEX) | radio |
@@ -42,3 +43,12 @@ to regenerate `ats-mini/PageRx.h`.
 
 Keep your full flash backup. Restore it with
 `esptool.py --chip esp32s3 write_flash 0x0 backup.bin`.
+
+## Licences of bundled data
+
+* Country flags (`ats-mini/Flags.h`) come from [flag-icons](https://github.com/lipis/flag-icons), MIT
+  (`tools/flag-icons-LICENSE.txt`); regenerate with `tools/make_flags.py`.
+* The JS8 word dictionary (`ats-mini/src/js8/js8_words.h`, the 32,768 most frequent words) is taken from
+  [JS8Call](https://github.com/js8call/js8call), GPL-3.0. Firmware binaries that include it are
+  therefore distributed under GPL-3.0. The JS8 decoder itself is original code;
+  regenerate the tables with `tools/make_js8_tables.py`.
