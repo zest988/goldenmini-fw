@@ -875,9 +875,9 @@ static void drawTextView(int mode)
 
   switch(focus)
   {
-    case F_LIST: hintBar("PRESET", "SCROLL", "MAIN"); break;
-    case F_BAND: hintBar("MODE", "PRESET", "MAIN"); break;
-    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+    case F_LIST: hintBar("PRESET", "SCROLL", "DECODER", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "PRESET", "DECODER", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "DECODER", "MAIN"); break;
   }
 }
 
@@ -924,9 +924,9 @@ static void drawSstvView()
   text("Starts on the VIS header", 158, 136, G_DIM, FONT_DEFAULT);
   switch(focus)
   {
-    case F_LIST: hintBar("PRESET", "-", "MAIN"); break;
-    case F_BAND: hintBar("MODE", "PRESET", "MAIN"); break;
-    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+    case F_LIST: hintBar("PRESET", "-", "DECODER", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "PRESET", "DECODER", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "DECODER", "MAIN"); break;
   }
 }
 
@@ -1049,7 +1049,7 @@ static void drawFaxView()
   spr.drawFastVLine(bx + (1500 - 1100) * bw / 1600, 137, 12, G_WHITE);
   spr.drawFastVLine(bx + (2300 - 1100) * bw / 1600, 137, 12, G_WHITE);
   static const char *const hints[] = { "STATION", "SYNC", "IOC", "LPM", "START" };
-  hintBar(faxSel == 4 ? (running ? "STOP" : "START") : hints[faxSel], "SELECT", "MAIN");
+  hintBar(faxSel == 4 ? (running ? "STOP" : "START") : hints[faxSel], "SELECT", "DECODER", "MAIN");
 }
 
 static bool faxRotate(int enc)
@@ -1181,9 +1181,9 @@ static void drawTable()
 
   switch(focus)
   {
-    case F_LIST: hintBar("BAND", "SCROLL", "MAIN"); break;
-    case F_BAND: hintBar("MODE", "BAND", "MAIN"); break;
-    case F_MODE: hintBar("DONE", "MODE", "MAIN"); break;
+    case F_LIST: hintBar("BAND", "SCROLL", "DECODER", "MAIN"); break;
+    case F_BAND: hintBar("MODE", "BAND", "DECODER", "MAIN"); break;
+    case F_MODE: hintBar("DONE", "MODE", "DECODER", "MAIN"); break;
   }
 }
 
@@ -1760,7 +1760,10 @@ bool goldenLongPress()
   {
     case CMD_WIFI:
       return wifiBack();
-    case CMD_DECODE: case CMD_DECPICK: case CMD_GSET: case CMD_LOCEDIT:
+    case CMD_DECODE:
+      currentCmd = CMD_DECPICK;
+      return true;
+    case CMD_DECPICK: case CMD_GSET: case CMD_LOCEDIT:
     case CMD_MAP: case CMD_IMAGES: case CMD_INFO:
       currentCmd = CMD_NONE;
       return true;
@@ -1778,6 +1781,7 @@ bool goldenLongPress()
 bool goldenMediumPress()
 {
   if(uiLayoutIdx != UI_GOLDEN) return false;
+  if(currentCmd == CMD_DECODE) { currentCmd = CMD_NONE; return true; }
   if(currentCmd != CMD_NONE && currentCmd != CMD_TUNE) return false;
   menuIdx = 7;
   currentCmd = CMD_MENU;

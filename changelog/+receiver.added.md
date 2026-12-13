@@ -18,3 +18,4 @@ The main waterfall now shows the receiver audio by default, so the sound is neve
 Bigger country flags in the decode table.
 Colours taken from the GOLDENRADIO videos: dark navy screen throughout, filled blue chips with a cyan border, gold for whatever is selected, and gold drop-down rows. The decode table now uses green messages, cyan countries, white distance and gold bearing.
 The main screen shows the audio spectrum as green-to-cyan blocks instead of a plain waterfall.
+Holding the button on a decoder screen now goes back to the decoder grid, so the decoder can always be changed; a 0.5-2 second press leaves to the main screen. Before this, WEFAX could not be left except through the settings.
