@@ -6,7 +6,7 @@ ColorTheme theme[] =
 {
   {
     "Golden",
-    0x1A37, // bg
+    0x094D, // bg
     0xF7DF, // text
     0x8559, // text_muted
     0xFA88, // text_warn
@@ -32,12 +32,12 @@ ColorTheme theme[] =
     0xF7DF, // box_text
     0xFA88, // box_off_bg
     0xF7DF, // box_off_text
-    0x092F, // menu_bg
-    0x6F3F, // menu_border
+    0x3C7A, // menu_bg
+    0x45FE, // menu_border
     0xFEC7, // menu_hdr
     0xF7DF, // menu_item
-    0xF463, // menu_hl_bg
-    0x10A2, // menu_hl_text
+    0xE665, // menu_hl_bg
+    0x18A0, // menu_hl_text
     0xF7DF, // menu_param
     0xF7DF, // freq_text
     0x8559, // funit_text

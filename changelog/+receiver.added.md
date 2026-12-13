@@ -16,3 +16,5 @@ Closer GOLDENRADIO match on the main screen: brighter blue top and button bar, o
 Hold the button for 2 seconds to go back one screen, or to open the settings tiles from the main screen. Push and rotate the knob sets the volume. A 0.5-2 second press on the main screen opens the memories.
 The main waterfall now shows the receiver audio by default, so the sound is never interrupted. The RF sweep is still available under Settings > SCOPE (every 5, 15 or 60 seconds) and now runs in short pieces, so the sound only drops for a moment at a time instead of two seconds.
 Bigger country flags in the decode table.
+Colours taken from the GOLDENRADIO videos: dark navy screen throughout, filled blue chips with a cyan border, gold for whatever is selected, and gold drop-down rows. The decode table now uses green messages, cyan countries, white distance and gold bearing.
+The main screen shows the audio spectrum as green-to-cyan blocks instead of a plain waterfall.

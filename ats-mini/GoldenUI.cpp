@@ -28,22 +28,22 @@ static constexpr uint16_t GC(uint8_t r, uint8_t g, uint8_t b)
 }
 
 // Palette sampled from the GOLDENRADIO screens
-static constexpr uint16_t G_BG      = GC(  8,  62, 248);   // bright blue: header, chip row, button bar
-static constexpr uint16_t G_BAR     = GC( 10,  38, 120);
-static constexpr uint16_t G_TABLE   = GC(  6,  26,  92);   // navy body under the blue top
-static constexpr uint16_t G_CHIP    = GC( 70, 160, 240);
-static constexpr uint16_t G_CHIP2   = GC( 96, 128, 180);   // BAND/MOD chips are greyer
+static constexpr uint16_t G_BG      = GC( 10,  40, 110);   // dark navy: the whole screen
+static constexpr uint16_t G_BAR     = GC( 10,  40, 110);
+static constexpr uint16_t G_TABLE   = GC(  5,  16,  54);   // decode tables sit a shade darker
+static constexpr uint16_t G_CHIP    = GC( 60, 140, 215);   // chips are filled, brighter than the screen
+static constexpr uint16_t G_CHIP2   = GC( 60, 140, 215);
 static constexpr uint16_t G_EDGE    = GC(110, 230, 255);
 static constexpr uint16_t G_WHITE   = GC(240, 250, 255);
 static constexpr uint16_t G_YELLOW  = GC(255, 218,  60);
-static constexpr uint16_t G_ORANGE  = GC(244, 142,  28);
+static constexpr uint16_t G_GOLD    = GC(230, 205,  40);   // the selected chip, tile or list row
 static constexpr uint16_t G_GREEN   = GC( 70, 235,  70);
 static constexpr uint16_t G_CYAN    = GC( 70, 225, 225);
 static constexpr uint16_t G_DIM     = GC(130, 170, 205);
 static constexpr uint16_t G_HDRROW  = GC( 70,  96, 120);
 static constexpr uint16_t G_RED     = GC(255,  80,  70);
-static constexpr uint16_t G_SMEMPTY = GC(150, 175, 200);   // unlit S-meter segments
-static constexpr uint16_t G_CHIPTXT = GC(205, 248, 255);
+static constexpr uint16_t G_SMEMPTY = GC(100, 115, 150);   // unlit S-meter segments
+static constexpr uint16_t G_CHIPTXT = GC(240, 250, 255);
 
 static const char *modeName(int m);
 
@@ -100,7 +100,7 @@ static void hintItem(int x, const char *icon, const char *label, uint16_t iconCo
 static void hintBar(const char *push, const char *rotate, const char *hold, const char *dbl = nullptr)
 {
   spr.fillRect(0, 152, 320, 18, G_BG);
-  spr.drawFastHLine(0, 152, 320, G_CHIP);
+  spr.drawFastHLine(0, 152, 320, G_EDGE);
   char vol[12];
   snprintf(vol, sizeof(vol), "VOL %u", volume);
   hintItem(3, "push", push, G_CYAN);
@@ -193,6 +193,23 @@ static void drawHeader()
   text(buf, 318, 1, G_GREEN, FONT_SMALL, TR_DATUM);
 }
 
+// Audio spectrum drawn as blocks, the way GOLDENRADIO shows it on the main screen
+static void drawSpectrumBars(int x, int y, int w, int h, int maxHz)
+{
+  const int BARS = 40, SEG = 4, LOHZ = 150;
+  int seats = h / SEG;
+  for(int b = 0; b < BARS; b++)
+  {
+    int lo = LOHZ + (maxHz - LOHZ) * b / BARS;
+    int hi = LOHZ + (maxHz - LOHZ) * (b + 1) / BARS;
+    int lit = (int)(specLevel(lo, hi) * seats + 0.5f);
+    int bx = x + b * w / BARS, bw = w / BARS - 2;
+    for(int s = 0; s < lit && s < seats; s++)
+      spr.fillRect(bx, y + h - (s + 1) * SEG, bw, SEG - 1,
+                   GC(30, 200 + 55 * s / seats, 60 + 190 * s / seats));
+  }
+}
+
 static void drawSMeterGolden(int x, int y)
 {
   int strength = getStrength(rssi);         // 1..17
@@ -203,7 +220,7 @@ static void drawSMeterGolden(int x, int y)
     for(int i = 0; i < 8; i++)
     {
       int h = 5 + i * 3;
-      spr.fillRect(226 + i * 10, y + 29 - h, 8, h, i < lit ? G_WHITE : GC(30, 95, 215));
+      spr.fillRect(226 + i * 10, y + 29 - h, 8, h, i < lit ? G_GOLD : GC(40, 150, 220));
     }
     return;
   }
@@ -263,9 +280,9 @@ static void drawChips(int y)
     if(i == 5) w = 320 - x;
     chipX[i] = x;
     bool active = currentCmd == cmds[i];
-    spr.fillRect(x, y, w - 1, 15, active ? G_ORANGE : G_BG);
-    spr.drawRect(x, y, w - 1, 15, active ? G_YELLOW : G_EDGE);
-    text(chips[i], x + (w - 1) / 2, y + 4, active ? GC(20, 20, 20) : G_CHIPTXT, FONT_DEFAULT, TC_DATUM);
+    spr.fillRect(x, y, w - 1, 15, active ? G_GOLD : G_CHIP);
+    spr.drawRect(x, y, w - 1, 15, active ? G_GOLD : G_EDGE);
+    text(chips[i], x + (w - 1) / 2, y + 4, active ? GC(25, 20, 0) : G_CHIPTXT, FONT_DEFAULT, TC_DATUM);
     if(i == 5)
     {
       uint16_t ac = active ? GC(20, 20, 20) : G_WHITE;
@@ -344,7 +361,6 @@ static void drawLatestDecode(int y)
 void drawLayoutGolden()
 {
   spr.fillSprite(G_BG);
-  spr.fillRect(0, 80, 320, 72, G_TABLE);
   drawHeader();
 
   // Frequency
@@ -376,7 +392,7 @@ void drawLayoutGolden()
     else
     {
       int maxHz = currentMode == FM ? 6000 : currentMode == AM ? 5000 : 3000;
-      specDraw(0, 82, 320, 70, 18, maxHz);
+      drawSpectrumBars(0, 82, 320, 70, maxHz);
       if(!specEnabled())
         text(audioStats().available ? "" : "No GPIO11 audio", 160, 112, G_DIM, FONT_DEFAULT, TC_DATUM);
     }
@@ -763,7 +779,7 @@ static void drawLocator()
   {
     int x = 22 + i * 47, y = 40;
     bool s = i == locPos;
-    spr.fillRoundRect(x, y, 40, 48, 6, s ? G_ORANGE : G_CHIP);
+    spr.fillRoundRect(x, y, 40, 48, 6, s ? G_GOLD : G_CHIP);
     spr.drawRoundRect(x, y, 40, 48, 6, s ? G_YELLOW : G_EDGE);
     char ch[2] = { locEdit[i] == ' ' ? '-' : locEdit[i], 0 };
     text(ch, x + 20, y + 24, s ? GC(30, 20, 0) : G_WHITE, &lgfx::fonts::FreeSansBold18pt7b, MC_DATUM);
@@ -776,9 +792,7 @@ static void drawLocator()
 static uint16_t messageColor(const char *msg)
 {
   if(!strncmp(msg, "CQ ", 3)) return G_CYAN;
-  size_t n = strlen(msg);
-  if((n >= 2 && !strcmp(msg + n - 2, "73")) || strstr(msg, "RR73")) return G_GREEN;
-  return G_YELLOW;
+  return G_GREEN;
 }
 
 static void drawDecoderTop(int mode, const char *status)
@@ -786,7 +800,7 @@ static void drawDecoderTop(int mode, const char *status)
   spr.fillRect(0, 0, 320, 36, G_BG);
   if(focus == F_MODE)
   {
-    spr.fillRect(0, 0, 46, 15, G_ORANGE);
+    spr.fillRect(0, 0, 46, 15, G_GOLD);
     text(MODE_NAMES[pickIdx], 23, 4, GC(30, 20, 0), FONT_DEFAULT, TC_DATUM);
   }
   else text(modeName(mode), 3, 1, G_YELLOW, FONT_SMALL);
@@ -806,7 +820,7 @@ static void drawDecoderTop(int mode, const char *status)
   {
     int tx = i * w, y = 18;
     bool isCur = i == cur, isSel = focus == F_BAND && i == bandSel;
-    spr.fillRect(tx + 1, y, w - 2, 16, isCur ? G_ORANGE : G_CHIP);
+    spr.fillRect(tx + 1, y, w - 2, 16, isCur ? G_GOLD : G_CHIP);
     spr.drawRect(tx + 1, y, w - 2, 16, isSel ? G_YELLOW : G_EDGE);
     if(isSel) spr.drawRect(tx + 2, y + 1, w - 4, 14, G_YELLOW);
     text(presetAt(mode, i).label, tx + w / 2, y + 4, isCur ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
@@ -820,7 +834,7 @@ static void drawTextView(int mode)
   char info[48];
   decoderTextInfo(info, sizeof(info));
   drawDecoderTop(mode, mode == DEC_JS8 && decoderBusy() ? "DECODING" : "");
-  if(mode == DEC_JS8) spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
+  if(mode == DEC_JS8) spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_GOLD);
   specDraw(0, 36, 320, 12, 0, mode == DEC_CW ? 1500 : 3000);
   spr.fillRect(0, 50, 320, 10, G_HDRROW);
   text(info[0] ? info : "Listening...", 4, 51, G_WHITE, FONT_DEFAULT);
@@ -899,7 +913,7 @@ static void drawSstvView()
   }
   char st[48];
   sstvStatus(st, sizeof(st));
-  text(sstvReceiving() ? "RECEIVING" : "LISTENING", 158, 38, sstvReceiving() ? G_ORANGE : G_CYAN, FONT_SMALL);
+  text(sstvReceiving() ? "RECEIVING" : "LISTENING", 158, 38, sstvReceiving() ? G_GOLD : G_CYAN, FONT_SMALL);
   text(st, 158, 58, G_WHITE, FONT_DEFAULT);
   if(lines && !sstvReceiving()) { info[24] = 0; text(info, 158, 72, G_DIM, FONT_DEFAULT); }
   char buf[40];
@@ -986,7 +1000,7 @@ static void drawFaxView()
   for(int i = 0; i < 5; i++)
   {
     bool s = i == faxSel;
-    spr.fillRect(x + 1, 19, CW[i] - 2, 15, s ? G_ORANGE : (i == 4 && running) ? GC(200, 70, 60) : G_CHIP);
+    spr.fillRect(x + 1, 19, CW[i] - 2, 15, s ? G_GOLD : (i == 4 && running) ? GC(200, 70, 60) : G_CHIP);
     spr.drawRect(x + 1, 19, CW[i] - 2, 15, s ? G_YELLOW : G_EDGE);
     text(chips[i], x + CW[i] / 2, 23, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
     x += CW[i];
@@ -1075,7 +1089,7 @@ static void drawTable()
   else status[0] = 0;
   drawDecoderTop(mode, status);
   // Slot progress
-  spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_ORANGE);
+  spr.fillRect(0, 15, 320 * decoderProgress() / 100, 2, G_GOLD);
 
   // Thin waterfall strip of the audio passband
   specDraw(0, 36, 320, 12, 0, 3000);
@@ -1122,7 +1136,7 @@ static void drawTable()
     snprintf(tmp, sizeof(tmp), "%d", d.snr);
     text(tmp, 14, y, G_WHITE, FONT_DEFAULT, TR_DATUM);
     snprintf(tmp, sizeof(tmp), "%u", d.df);
-    text(tmp, 44, y, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+    text(tmp, 44, y, G_GREEN, FONT_DEFAULT, TR_DATUM);
     snprintf(tmp, sizeof(tmp), "%.22s", d.msg);
     text(tmp, 50, y, messageColor(d.msg), FONT_DEFAULT);
 
@@ -1138,7 +1152,7 @@ static void drawTable()
       spr.drawRect(185, y - 3, FLAG_W + 2, FLAG_H + 2, GC(40, 70, 130));
     }
     spr.setClipRect(0, 0, 262, 170);
-    text(country, flag ? 210 : 186, y, G_WHITE, FONT_DEFAULT);
+    text(country, flag ? 210 : 186, y, G_CYAN, FONT_DEFAULT);
     spr.clearClipRect();
     int km, az;
     if(*me && grid[0] && gridDistance(me, grid, &km, &az))
@@ -1528,7 +1542,7 @@ static void drawKeyboard()
     {
       int idx = r * 10 + c, x = 4 + c * 31, y = 42 + r * 21;
       bool s = idx == keySel;
-      spr.fillRoundRect(x, y, 29, 19, 3, s ? G_ORANGE : GC(60, 150, 240));
+      spr.fillRoundRect(x, y, 29, 19, 3, s ? G_GOLD : GC(60, 150, 240));
       char k[2] = { rows[r][c], 0 };
       text(k, x + 15, y + 10, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, MC_DATUM);
     }
@@ -1537,7 +1551,7 @@ static void drawKeyboard()
   for(int i = 0; i < 5; i++)
   {
     bool s = 40 + i == keySel;
-    uint16_t fill = s ? G_ORANGE : i == 4 ? GC(40, 170, 80) : i == 3 ? GC(200, 70, 60) : GC(30, 90, 190);
+    uint16_t fill = s ? G_GOLD : i == 4 ? GC(40, 170, 80) : i == 3 ? GC(200, 70, 60) : GC(30, 90, 190);
     spr.fillRoundRect(x, 127, SW[i] - 2, 21, 3, fill);
     text(SPECIAL[i], x + SW[i] / 2 - 1, 138, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, MC_DATUM);
     x += SW[i];
@@ -1586,7 +1600,7 @@ static void drawWifi()
     {
       int x = i == 2 ? 6 : 6 + i * 157, y = i == 2 ? 106 : 72, w = i == 2 ? 308 : 151;
       bool s = i == wifiSel;
-      spr.fillRoundRect(x, y, w, 28, 4, s ? G_ORANGE : i == 1 ? GC(40, 170, 80) : GC(60, 150, 240));
+      spr.fillRoundRect(x, y, w, 28, 4, s ? G_GOLD : i == 1 ? GC(40, 170, 80) : GC(60, 150, 240));
       text(btn[i], x + w / 2, y + 14, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL, MC_DATUM);
     }
     hintBar("OPEN", "SELECT", "BACK");
@@ -1601,7 +1615,7 @@ static void drawWifi()
     {
       int i = first + r, y = 21 + r * 21;
       bool s = i == wifiSel;
-      spr.fillRect(2, y, 316, 19, s ? G_ORANGE : r % 2 ? GC(20, 60, 170) : GC(30, 80, 200));
+      spr.fillRect(2, y, 316, 19, s ? G_GOLD : r % 2 ? GC(20, 60, 170) : GC(30, 80, 200));
       text(scanList[i].ssid, 8, y + 5, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT);
       int bars = scanList[i].rssi > -55 ? 4 : scanList[i].rssi > -67 ? 3 : scanList[i].rssi > -78 ? 2 : 1;
       for(int b = 0; b < 4; b++)
@@ -1617,7 +1631,7 @@ static void drawWifi()
     {
       int y = 24 + i * 30;
       bool s = i == wifiSel;
-      spr.fillRoundRect(6, y, 308, 26, 4, s ? G_ORANGE : GC(30, 80, 200));
+      spr.fillRoundRect(6, y, 308, 26, 4, s ? G_GOLD : GC(30, 80, 200));
       snprintf(buf, sizeof(buf), "%d. %s", i + 1, saved[i][0] ? saved[i] : "(empty)");
       text(buf, 14, y + 8, s ? GC(30, 20, 0) : G_WHITE, FONT_SMALL);
       if(s && saved[i][0]) text(forgetArmed == i ? "CLICK TO FORGET" : "", 306, y + 9, GC(150, 20, 20), FONT_DEFAULT, TR_DATUM);
