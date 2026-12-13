@@ -266,6 +266,8 @@ static bool rxApply(const String &cmd)
   return false;
 }
 
+int rxWebClients() { return ws.count(); }
+
 bool rxWebTick()
 {
   bool redraw = false;

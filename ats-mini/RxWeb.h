@@ -11,6 +11,9 @@ void rxWebInit(AsyncWebServer &server);
 // Returns true when the display needs a redraw.
 bool rxWebTick();
 
+// Number of /rx pages connected
+int rxWebClients();
+
 // Broadcast a JSON text message to every connected browser.
 void rxWebBroadcast(const char *json);
 
