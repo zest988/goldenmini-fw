@@ -20,4 +20,7 @@ bool specTick();
 // sprite, showing audio 0..maxHz across w pixels.
 void specDraw(int x, int y, int w, int h, int traceH, int maxHz);
 
+// Average level (0..1 of the display range) of the smoothed spectrum between two audio frequencies
+float specLevel(int loHz, int hiHz);
+
 #endif

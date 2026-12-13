@@ -8,6 +8,7 @@
 #include "Wspr.h"
 #include "TextDecoders.h"
 #include "SstvDecoder.h"
+#include "FaxDecoder.h"
 #include "src/ft8/monitor.h"
 #include "src/ft8/decode.h"
 #include "src/ft8/message.h"
@@ -122,6 +123,7 @@ static const char *modeName(int m)
     case DEC_PSK31: return "PSK31";
     case DEC_NAVTEX: return "NAVTEX";
     case DEC_SSTV: return "SSTV";
+    case DEC_WEFAX: return "WEFAX";
     default: return "OFF";
   }
 }
@@ -540,9 +542,92 @@ static void runSstvMode(int m)
   sstvActive = false;
 }
 
+//
+// WEFAX chart
+//
+static uint8_t *faxBuf = nullptr;
+static int faxLines = 0;
+static std::atomic<int> faxSt{0}, faxReq{0}, faxReqArg{0};
+static std::atomic<bool> faxAutoOn{true};
+static std::atomic<int> faxLpmVal{120};
+
+static void faxLine(const uint8_t *px, void *)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(!faxBuf) return;
+  if(faxLines >= FAX_MAX_LINES)
+  {
+    // Chart longer than the buffer: scroll up by 100 lines
+    memmove(faxBuf, faxBuf + 100 * FAX_W, (FAX_MAX_LINES - 100) * FAX_W);
+    faxLines -= 100;
+  }
+  memcpy(faxBuf + faxLines * FAX_W, px, FAX_W);
+  faxLines++;
+  seq++;
+}
+
+static void faxStateCb(int s, void *)
+{
+  if(s == FaxDecoder::PHASING || (s == FaxDecoder::IMAGE && faxSt.load() != FaxDecoder::PHASING))
+  {
+    std::lock_guard<std::mutex> lock(outMutex);
+    faxLines = 0;            // a new chart starts
+  }
+  faxSt = s;
+  seq++;
+  if(s == FaxDecoder::STOPPED) publish("{\"t\":\"fax\"}", false);
+}
+
+bool faxImage(const uint8_t **pixels, int *lines)
+{
+  std::lock_guard<std::mutex> lock(outMutex);
+  if(!faxBuf) return false;
+  *pixels = faxBuf;
+  *lines = faxLines;
+  return true;
+}
+int faxState() { return faxSt.load(); }
+bool faxAuto() { return faxAutoOn.load(); }
+int faxLpm() { return faxLpmVal.load(); }
+void faxRequest(int req, int arg) { faxReqArg = arg; faxReq = req; }
+
+static void runFaxMode(int m)
+{
+  if(!faxBuf) faxBuf = (uint8_t *)heap_caps_malloc(FAX_W * FAX_MAX_LINES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  FaxDecoder *fd = new FaxDecoder(AUDIO_RATE);
+  if(!faxBuf || !fd || !fd->ok()) { delete fd; requestedMode = DEC_OFF; return; }
+  fd->onLine(faxLine, nullptr);
+  fd->onState(faxStateCb);
+  fd->setAuto(faxAutoOn.load());
+  fd->setLpm(faxLpmVal.load());
+  faxSt = FaxDecoder::IDLE;
+  static int16_t chunk[1200];
+  uint32_t pos = audioWritePos();
+  while(requestedMode.load() == m && audioCaptureRunning())
+  {
+    int req = faxReq.exchange(0);
+    switch(req)
+    {
+      case FAX_START: fd->start(); break;
+      case FAX_STOP: fd->stop(); break;
+      case FAX_AUTO_ON: fd->setAuto(true); faxAutoOn = true; break;
+      case FAX_AUTO_OFF: fd->setAuto(false); faxAutoOn = false; break;
+      case FAX_LPM: fd->setLpm(faxReqArg.load()); faxLpmVal = faxReqArg.load(); break;
+      default: break;
+    }
+    if(req) seq++;
+    size_t n = audioRead(pos, chunk, 1200);
+    if(n) { fd->process(chunk, n); decoderYield(); }
+    else vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  fd->stop();
+  delete fd;
+}
+
 static void runTextMode(int m)
 {
   if(m == DEC_SSTV) { runSstvMode(m); return; }
+  if(m == DEC_WEFAX) { runFaxMode(m); return; }
   static const int map[] = { 0, 0, 0, 0, TXT_CW, TXT_RTTY, TXT_PSK31, TXT_NAVTEX };
   TextDecoder *td = textDecoderCreate(map[m], AUDIO_RATE);
   if(!td) { requestedMode = DEC_OFF; return; }
@@ -710,6 +795,7 @@ void decoderSetMode(const char *name)
   else if(!strcasecmp(name, "psk31")) m = DEC_PSK31;
   else if(!strcasecmp(name, "navtex")) m = DEC_NAVTEX;
   else if(!strcasecmp(name, "sstv")) m = DEC_SSTV;
+  else if(!strcasecmp(name, "wefax")) m = DEC_WEFAX;
 
   if(m != DEC_OFF && activeMode == DEC_OFF)
   {

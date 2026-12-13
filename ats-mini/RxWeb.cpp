@@ -452,6 +452,44 @@ void rxWebInit(AsyncWebServer &server)
     request->send(response);
   });
 
+  // WEFAX chart as an 8-bit grey BMP: /api/fax.bmp
+  server.on("/api/fax.bmp", HTTP_GET, [](AsyncWebServerRequest *request) {
+    const uint8_t *px;
+    int lines = 0;
+    if(!faxImage(&px, &lines) || !lines) return request->send(404, "text/plain", "No WEFAX chart yet");
+    uint32_t data = FAX_W * lines, total = 54 + 1024 + data;
+    uint8_t hdr[54 + 1024] = { 'B', 'M' };
+    uint32_t v;
+    v = total; memcpy(hdr + 2, &v, 4);
+    v = 54 + 1024; memcpy(hdr + 10, &v, 4);
+    v = 40; memcpy(hdr + 14, &v, 4);
+    int32_t w = FAX_W, h = -lines;   // top-down rows
+    memcpy(hdr + 18, &w, 4); memcpy(hdr + 22, &h, 4);
+    hdr[26] = 1; hdr[28] = 8;
+    memcpy(hdr + 34, &data, 4);
+    v = 256; memcpy(hdr + 46, &v, 4);
+    for(int i = 0; i < 256; i++) { hdr[54 + i * 4] = hdr[55 + i * 4] = hdr[56 + i * 4] = i; }
+    auto header = std::make_shared<std::vector<uint8_t>>(hdr, hdr + sizeof(hdr));
+    AsyncWebServerResponse *response = request->beginResponse("image/bmp", total,
+      [header, total, lines](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+        const uint8_t *p;
+        int ln;
+        if(!faxImage(&p, &ln) || ln < lines) return 0;
+        size_t out = 0;
+        while(out < maxLen && index + out < total)
+        {
+          size_t pos = index + out;
+          if(pos < header->size()) { buffer[out++] = (*header)[pos]; continue; }
+          size_t n = min(maxLen - out, (size_t)(total - pos));
+          memcpy(buffer + out, p + (pos - header->size()), n);
+          out += n;
+        }
+        return out;
+      });
+    response->addHeader("Content-Disposition", "attachment; filename=\"wefax.bmp\"");
+    request->send(response);
+  });
+
   // World land mask for the map (0.5 degree cells, 720 x 360 bits)
   server.on("/api/land.bin", HTTP_GET, [](AsyncWebServerRequest *request) {
     AsyncWebServerResponse *response = request->beginResponse(200, "application/octet-stream", LAND_BITS, sizeof(LAND_BITS));

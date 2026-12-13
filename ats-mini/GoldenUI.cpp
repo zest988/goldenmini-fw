@@ -362,12 +362,12 @@ static int scroll = 0;
 
 // Decoder modes selectable in the table's MODE focus
 static const int MODE_MAP = -2;
-static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, MODE_MAP, DEC_OFF };
-static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV", "MAP", "OFF" };
-static constexpr int MODE_COUNT = 10;
+static const int MODES[] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX, MODE_MAP, DEC_OFF };
+static const char *const MODE_NAMES[] = { "FT8", "FT4", "WSPR", "CW", "RTTY", "PSK31", "NAVTEX", "SSTV", "WEFAX", "MAP", "OFF" };
+static constexpr int MODE_COUNT = 11;
 static int modeIndex(int m) { for(int i = 0; i < MODE_COUNT; i++) if(MODES[i] == m) return i; return 0; }
 static const char *modeName(int m) { return MODE_NAMES[modeIndex(m)]; }
-static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex", "sstv" };
+static const char *const decoderArg[] = { "off", "ft8", "ft4", "wspr", "cw", "rtty", "psk31", "navtex", "sstv", "wefax" };
 
 // Decoder grid (same order as GOLDENRADIO)
 struct DecTile { const char *name; const char *desc; int mode; };
@@ -382,7 +382,7 @@ static const DecTile DEC_TILES[] =
   { "RTTY",   "RTTY - teletype, weather broadcasts",  DEC_RTTY },
   { "NAVTEX", "NAVTEX - notices to mariners, 518 kHz", DEC_NAVTEX },
   { "SSTV",   "SSTV - pictures, Martin and Scottie",  DEC_SSTV },
-  { "WEFAX",  "WEFAX - weather charts (phone /rx)",   -1 },
+  { "WEFAX",  "WEFAX - weather charts, 120 LPM",      DEC_WEFAX },
 };
 static int decTile = 2;
 
@@ -413,6 +413,11 @@ static const Preset PSK_P[] = { {"160",1838000},{"80",3580000},{"60",5366500},{"
 static const Preset RTTY_P[] = { {"DWD 4",4581500},{"DWD 7",7644500},{"DWD 10",10099300},{"80",3590000},
                                  {"40",7040000},{"20",14080000},{"15",21080000},{"10",28080000} };
 static const Preset NAV_P[] = { {"518",517000},{"490",489000},{"4209",4208500} };
+// WEFAX stations: dial = published frequency - 1.9 kHz (USB)
+static const Preset FAX_P[] = { {"DWD 3855",3853100},{"DWD 7880",7878100},{"DWD 13882",13880600},
+                                {"GYA 2618",2616600},{"GYA 4610",4608100},{"GYA 8040",8038100},{"GYA 11086",11084600},
+                                {"NMF 4235",4233100},{"NMF 6340",6338600},{"NMF 9110",9108100},
+                                {"SVJ 4481",4479100},{"SVJ 8105",8103100},{"JMH 7795",7793100} };
 static const Preset SSTV_P[] = { {"80",3845000},{"40",7171000},{"20",14230000},{"20b",14233000},
                                  {"15",21340000},{"10",28680000} };
 
@@ -425,6 +430,7 @@ static int presetCount(int mode)
     case DEC_RTTY: return sizeof(RTTY_P) / sizeof(RTTY_P[0]);
     case DEC_NAVTEX: return sizeof(NAV_P) / sizeof(NAV_P[0]);
     case DEC_SSTV: return sizeof(SSTV_P) / sizeof(SSTV_P[0]);
+    case DEC_WEFAX: return sizeof(FAX_P) / sizeof(FAX_P[0]);
     default: return HAM_COUNT;
   }
 }
@@ -438,6 +444,7 @@ static Preset presetAt(int mode, int i)
     case DEC_RTTY: return RTTY_P[i];
     case DEC_NAVTEX: return NAV_P[i];
     case DEC_SSTV: return SSTV_P[i];
+    case DEC_WEFAX: return FAX_P[i];
     default:
     {
       const HamBand &b = HAM[i];
@@ -449,14 +456,14 @@ static Preset presetAt(int mode, int i)
 // Preset matching the current frequency (same band for ham lists, within 3 kHz for stations)
 static int currentPreset(int mode)
 {
-  if(mode == DEC_RTTY || mode == DEC_NAVTEX || mode == DEC_SSTV)
+  if(mode == DEC_RTTY || mode == DEC_NAVTEX || mode == DEC_SSTV || mode == DEC_WEFAX)
   {
     for(int i = 0; i < presetCount(mode); i++)
     {
       int32_t d = (int32_t)currentFrequency - (int32_t)presetAt(mode, i).hz;
       if(abs(d) <= 3000) return i;
     }
-    if(mode == DEC_NAVTEX || mode == DEC_SSTV) return -1;
+    if(mode == DEC_NAVTEX || mode == DEC_SSTV || mode == DEC_WEFAX) return -1;
   }
   for(int i = 0; i < HAM_COUNT; i++)
     if(currentFrequency >= HAM[i].lo && currentFrequency <= HAM[i].hi)
@@ -494,8 +501,9 @@ static void startDecoder(int mode, int preset)
   if(preset < 0) preset = currentPreset(mode);
   if(preset >= 0) tuneUSB(presetAt(mode, preset).hz);
   else if(decoderIsText(mode) && mode != DEC_NAVTEX && currentMode != FM) setMode(USB);   // keep the dial
-  else tuneUSB(presetAt(mode, mode == DEC_NAVTEX ? 0 : 3).hz);              // 518 kHz / 40 m
+  else tuneUSB(presetAt(mode, mode == DEC_NAVTEX ? 0 : mode == DEC_WEFAX ? 1 : 3).hz);   // 518 kHz / DWD 7880 / 40 m
   decoderSetMode(decoderArg[mode]);
+  if(mode == DEC_WEFAX && preset >= 0) faxStation = preset;
   scroll = 0;
   focus = F_LIST;
   currentCmd = CMD_DECODE;
@@ -843,10 +851,115 @@ static void drawImages()
   hintBar("NEXT", "PICTURE", "BACK");
 }
 
+//
+// WEFAX: GOLDENRADIO-style chip row, chart, tuning bar
+//
+static int faxSel = 4;           // chip with the knob focus: 0 station .. 4 start/stop
+static int faxStation = 1;
+static int faxScroll = 0;        // lines scrolled back from the newest
+
+static void drawFaxView()
+{
+  spr.fillSprite(G_TABLE);
+  spr.fillRect(0, 0, 320, 17, G_BAR);
+  text("WEFAX", 3, 1, G_YELLOW, FONT_SMALL);
+  char buf[40];
+  snprintf(buf, sizeof(buf), "%lu.%lu kHz USB", (unsigned long)(currentFrequency / 1000), (unsigned long)(currentFrequency % 1000 / 100));
+  text(buf, 58, 1, G_WHITE, FONT_SMALL);
+  int st = faxState();
+  static const char *const stName[] = { "WAIT SYNC", "PHASING", "RECEIVING", "STOPPED" };
+  const char *stText = st == 0 && !faxAuto() ? "STOPPED" : stName[st];
+  text(stText, 316, 1, st == 2 ? G_GREEN : G_YELLOW, FONT_SMALL, TR_DATUM);
+
+  // Chip row: station, sync, IOC, LPM, start/stop
+  char lpm[12];
+  snprintf(lpm, sizeof(lpm), "LPM %d", faxLpm());
+  bool running = st == 1 || st == 2;
+  const char *chips[5] = { FAX_P[faxStation].label, faxAuto() ? "WAIT SYNC" : "MANUAL", "IOC 576", lpm, running ? "STOP" : "START" };
+  static const int CW[] = { 74, 66, 58, 58, 64 };
+  int x = 0;
+  for(int i = 0; i < 5; i++)
+  {
+    bool s = i == faxSel;
+    spr.fillRect(x + 1, 19, CW[i] - 2, 15, s ? G_ORANGE : (i == 4 && running) ? GC(200, 70, 60) : G_CHIP);
+    spr.drawRect(x + 1, 19, CW[i] - 2, 15, s ? G_YELLOW : G_EDGE);
+    text(chips[i], x + CW[i] / 2, 23, s ? GC(30, 20, 0) : G_WHITE, FONT_DEFAULT, TC_DATUM);
+    x += CW[i];
+  }
+
+  // Chart: 640 px lines shown at half width, newest at the bottom
+  const uint8_t *px;
+  int lines = 0;
+  const int top = 36, h = 98;
+  if(faxImage(&px, &lines) && lines)
+  {
+    int last = lines - 1 - faxScroll;
+    if(last < 0) last = 0;
+    for(int r = 0; r < h; r++)
+    {
+      int l = last - (h - 1 - r);
+      if(l < 0) { spr.drawFastHLine(0, top + r, 320, GC(10, 14, 24)); continue; }
+      const uint8_t *row = px + l * FAX_W;
+      for(int c = 0; c < 320; c++)
+      {
+        uint8_t v = (row[c * 2] + row[c * 2 + 1]) >> 1;
+        spr.drawPixel(c, top + r, ((v & 0xF8) << 8) | ((v & 0xFC) << 3) | (v >> 3));
+      }
+    }
+    snprintf(buf, sizeof(buf), "%d lines", lines);
+    text(buf, 316, top + 2, G_YELLOW, FONT_DEFAULT, TR_DATUM);
+  }
+  else
+  {
+    const char *msg = running ? "Waiting for picture lines..." : faxAuto() ? "Waiting for sync..." : "Press START to receive";
+    text(msg, 160, top + 40, G_WHITE, FONT_SMALL, TC_DATUM);
+  }
+
+  // Tuning bar: fax tones should fill 1500-2300 Hz
+  float in = specLevel(1500, 2300), out = (specLevel(600, 1300) + specLevel(2500, 3000)) / 2;
+  bool ok = in > 0.25f && in > out + 0.12f;
+  text(ok ? "TUNING OK" : "TUNING ?", 4, 139, ok ? G_GREEN : G_YELLOW, FONT_DEFAULT);
+  int bx = 70, bw = 244;
+  spr.fillRect(bx, 140, bw, 6, GC(20, 40, 90));
+  for(int i = 0; i < bw; i++)
+  {
+    int hz = 1100 + i * 1600 / bw;
+    float lv = specLevel(hz - 10, hz + 10);
+    if(lv > 0.3f) spr.drawFastVLine(bx + i, 140, 6, lv > 0.6f ? G_GREEN : GC(60, 160, 80));
+  }
+  spr.drawFastVLine(bx + (1500 - 1100) * bw / 1600, 137, 12, G_WHITE);
+  spr.drawFastVLine(bx + (2300 - 1100) * bw / 1600, 137, 12, G_WHITE);
+  static const char *const hints[] = { "STATION", "SYNC", "IOC", "LPM", "START" };
+  hintBar(faxSel == 4 ? (running ? "STOP" : "START") : hints[faxSel], "SELECT", "MAIN");
+}
+
+static bool faxRotate(int enc)
+{
+  faxSel = wrapIdx(faxSel, enc, 0, 4);
+  return true;
+}
+
+static bool faxClick()
+{
+  switch(faxSel)
+  {
+    case 0:
+      faxStation = (faxStation + 1) % (int)(sizeof(FAX_P) / sizeof(FAX_P[0]));
+      tuneUSB(FAX_P[faxStation].hz);
+      break;
+    case 1: faxRequest(faxAuto() ? FAX_AUTO_OFF : FAX_AUTO_ON); break;
+    case 2: break;   // only IOC 576 is used on HF
+    case 3: faxRequest(FAX_LPM, faxLpm() == 120 ? 90 : faxLpm() == 90 ? 60 : 120); break;
+    case 4: faxRequest(faxState() == 1 || faxState() == 2 ? FAX_STOP : FAX_START); faxScroll = 0; break;
+  }
+  return true;
+}
+
 static void drawTable()
 {
   int mode = decoderMode();
   if(mode == DEC_SSTV) { drawSstvView(); return; }
+  if(mode == DEC_WEFAX) { drawFaxView(); return; }
   if(decoderIsText(mode)) { drawTextView(mode); return; }
   spr.fillSprite(G_TABLE);
 
@@ -1530,6 +1643,7 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
     locEdit[locPos] = set[wrapIdx(idx, enc, 0, strlen(set) - 1)];
     return true;
   }
+  if(cmd == CMD_DECODE && decoderMode() == DEC_WEFAX) return faxRotate(enc);
   switch(focus)
   {
     case F_LIST:
@@ -1549,6 +1663,7 @@ bool decoderScreenRotate(uint16_t cmd, int16_t enc)
 bool decoderScreenClick(uint16_t cmd, bool shortPress)
 {
   if(cmd == CMD_WIFI) return wifiClick(shortPress);
+  if(cmd == CMD_DECODE && decoderMode() == DEC_WEFAX && !shortPress) return faxClick();
   if(cmd == CMD_INFO && !shortPress) { settingsIdx = 0; currentCmd = CMD_SETTINGS; return true; }
   // A longer press leaves to the main screen; the decoder keeps running
   if(shortPress)

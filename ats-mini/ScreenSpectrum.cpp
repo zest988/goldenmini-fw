@@ -123,6 +123,18 @@ bool specTick()
   return true;
 }
 
+float specLevel(int loHz, int hiHz)
+{
+  if(!rows) return 0;
+  float binHz = AUDIO_RATE / (float)NFFT;
+  int a = (int)(loHz / binHz), b = (int)(hiHz / binHz);
+  if(b >= SPEC_BINS) b = SPEC_BINS - 1;
+  if(b <= a) return 0;
+  float span = fmaxf(topDb - floorDb, 10.0f), s = 0;
+  for(int i = a; i <= b; i++) s += fminf(fmaxf((trace[i] - floorDb) / span, 0.0f), 1.0f);
+  return s / (b - a + 1);
+}
+
 void specDraw(int x, int y, int w, int h, int traceH, int maxHz)
 {
   if(!rows) { spr.fillRect(x, y, w, h, rgb565(20, 52, 160)); return; }

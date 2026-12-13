@@ -5,7 +5,7 @@
 
 // Digital mode decoders that run on the radio from the GPIO11 audio:
 // FT8 and FT4 (ft8_lib), and WSPR.
-enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV };
+enum DecoderMode { DEC_OFF = 0, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_PSK31, DEC_NAVTEX, DEC_SSTV, DEC_WEFAX };
 // Streaming modes (no UTC slots): text decoders and SSTV
 static inline bool decoderIsText(int m) { return m >= DEC_CW; }
 
@@ -61,6 +61,15 @@ int sstvImageCount();
 bool sstvImageGet(int i, const uint16_t **pixels, char *info, size_t infoLen, int *lines);
 bool sstvReceiving();
 void sstvStatus(char *out, size_t max);
+
+// WEFAX chart being received (640 px wide, grey)
+static constexpr int FAX_W = 640, FAX_MAX_LINES = 1400;
+bool faxImage(const uint8_t **pixels, int *lines);
+int faxState();                 // 0 idle, 1 phasing, 2 image, 3 stopped
+bool faxAuto();
+int faxLpm();
+enum FaxRequest { FAX_START = 1, FAX_STOP, FAX_AUTO_ON, FAX_AUTO_OFF, FAX_LPM };
+void faxRequest(int req, int arg = 0);
 void decoderTextInfo(char *out, size_t max);
 
 #endif
