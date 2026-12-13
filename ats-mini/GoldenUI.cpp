@@ -1134,7 +1134,7 @@ static void drawTable()
     const uint16_t *flag = flagFor(country);
     if(flag)
     {
-      spr.pushImage(186, y - 2, FLAG_W, FLAG_H, flag);
+      spr.pushImage(186, y - 2, FLAG_W, FLAG_H, (const lgfx::rgb565_t *)flag);
       spr.drawRect(185, y - 3, FLAG_W + 2, FLAG_H + 2, GC(40, 70, 130));
     }
     spr.setClipRect(0, 0, 262, 170);
